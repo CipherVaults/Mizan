@@ -1,8 +1,19 @@
 # Mizan
 
-[Download Mizan for Windows](https://github.com/CipherVaults/Mizan/releases/latest)
+[Download Mizan for Windows](https://github.com/CipherVaults/Mizan/releases/latest) · [Version 1.2.0 release notes](https://github.com/CipherVaults/Mizan/releases/tag/v1.2.0)
 
 Mizan is a local-first personal finance app for 64-bit Windows. Track accounts and spending, review budgets, build reports, and plan ahead from your own ledger.
+
+![Mizan Home on Windows showing sample income, spending, cash flow, recent activity, and account balances](docs/screenshots/windows-home.png)
+
+Screenshots use Mizan’s built-in sample ledger.
+
+## What’s new in 1.2.0
+
+- A redesigned Windows workspace with contextual search, a side panel for entries, and Undo after edits and deletes.
+- Interactive report slicers, labeled charts, monthly budget pivots, reusable measures, and links to filtered reports and entries.
+- Excel statement import with reusable column mappings, cash forecast scenarios, and a savings goal calculator.
+- A password option for app startup and a **Lock now** control.
 
 ## Install and get started
 
@@ -11,7 +22,7 @@ Mizan is a local-first personal finance app for 64-bit Windows. Track accounts a
 3. Select **New entry** to log income, expenses, or transfers.
 4. Open **Settings → Data and backups** to save an encrypted copy of your ledger.
 
-Press **Ctrl+F** to search the Activity table in place or find an entry from another screen. Activity offers **Undo** after editing or deleting an entry. Windows stores your ledger in `%LOCALAPPDATA%\Mizan` so it stays available when the app is upgraded. **Settings → Check for updates** opens the official releases page.
+Press **Ctrl+F** on **Activity** to search its table in place. From another screen, it opens global entry search. After editing or deleting an entry, select **Undo** to restore it and highlight the affected row. Windows stores your ledger in `%LOCALAPPDATA%\Mizan` so it stays available when the app is upgraded. **Settings → Check for updates** opens the official releases page.
 
 ## Accounts and entries
 
@@ -24,19 +35,27 @@ New ledgers use **EGP**. Choose **EGP** or **USD** per entry. A foreign-currency
 
 ## Report Builder
 
-Build a report with the chart, measure, rows, and columns you choose. Filter by date, account, category, project, entry type, or original currency. **Budget vs Actual** includes monthly category pivots for planned spending, actual spending, and the difference. In **Spending**, choose donut, bars, or table with your current filters in place.
+Open **Reports → Report Builder** to choose a chart, measure, row dimension, and column dimension. Use slicers to filter by date, account, category, project, entry type, or original currency. **Spending** switches between donut, bars, and table while keeping your active filters. The chart legend and tables show amounts alongside their category names.
+
+![Spending report with slicers and a table of category totals in EGP](docs/screenshots/windows-spending.png)
+
+**Budget vs Actual** groups planned spending, actual spending, and the difference by category and month.
+
+![Budget vs Actual report with budget and spending amounts arranged by category and month](docs/screenshots/windows-budget-vs-actual.png)
 
 - A **Calculated measure** can be a sum, difference, percentage, or trailing three months. Saved measures are available when editing report tiles. Percentages appear when their denominator is nonzero.
 - **View entries** opens the transactions behind a number. **Open in Activity** continues with those transactions selected.
-- **Copy link** saves a local report or entry link. Paste it into **Settings → Open link** on the same Windows installation. The link contains an identifier for the saved view or entry.
+- Use **Save view** to revisit a report with its filters, or **Copy link** to bookmark a filtered report or an entry. Paste a copied link into **Open link** in Reports or Settings on the same Windows installation.
 - **Export filtered CSV** exports transactions from the current report selection.
 
 ## Statements and planning
 
-- **Import a statement** from a UTF-8 CSV file or an Excel `.xlsx` worksheet. Map the date, description, and signed amount columns, then review duplicate and transfer matches. Save a profile to reuse the mapping when another statement has the same headers.
+- Select **Settings → Statement import → Import CSV or Excel statement** to open a UTF-8 CSV file or an Excel `.xlsx` worksheet. Map the date, description, and signed amount columns, then review duplicate and transfer matches. Save a profile to reuse the mapping when another statement has the same headers.
 - **Planning workspace** compares saved scenarios with a 90-day baseline forecast, including each scenario’s lowest balance, date, and ending balance.
 - **Savings goal seek** calculates the equal monthly contribution needed for a target based on what you have saved and the time you have left. The calculation assumes no interest.
 - Record assets and debt payments, reconcile statements, or save a month-close snapshot to export as PDF or Excel.
+
+![Planning workspace with the 90-day cash forecast and scenario comparison](docs/screenshots/windows-planning.png)
 
 ## Data and backups
 
