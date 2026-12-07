@@ -1,6 +1,6 @@
 # Mizan
 
-**[Open the web app](https://abysswatcher2.github.io/Mizan/)** · **[Windows downloads](https://github.com/AbyssWatcher2/Mizan/releases)**
+**[Open the web app](https://ciphervaults.github.io/Mizan/)** · **[Windows downloads](https://github.com/CipherVaults/Mizan/releases)**
 
 Mizan is a local-first personal finance app. Log expenses and income by hand, track your account balances, and see how your budget and net worth change over time.
 
@@ -10,8 +10,8 @@ Mizan’s native desktop app uses Rust, Iced, and SQLite. The PWA uses the same 
 
 Windows and the web app use the same Source Sans 3 typography and navy and blue design in light and dark themes. The sample ledger is available on both platforms.
 
-- Install **Mizan-Setup.exe** from GitHub Releases on 64-bit Windows. The installer adds a **Mizan** desktop shortcut and a Start menu shortcut for the current user. Windows stores the ledger in `%LOCALAPPDATA%\Mizan`, where it remains available after an installer upgrade. In Settings, **Check for updates** opens the official releases page. [GitHub Releases](https://github.com/AbyssWatcher2/Mizan/releases)
-- Open **Mizan on GitHub Pages** in a browser or install it from your phone’s home-screen menu. Existing browser ledgers migrate into IndexedDB. Mizan keeps the previous browser copy for recovery. [GitHub Pages](https://abysswatcher2.github.io/Mizan/)
+- Install **Mizan-Setup.exe** from GitHub Releases on 64-bit Windows. The installer adds a **Mizan** desktop shortcut and a Start menu shortcut for the current user. Windows stores the ledger in `%LOCALAPPDATA%\Mizan`, where it remains available after an installer upgrade. In Settings, **Check for updates** opens the official releases page. [GitHub Releases](https://github.com/CipherVaults/Mizan/releases)
+- Open **Mizan on GitHub Pages** in a browser or install it from your phone’s home-screen menu. Existing browser ledgers migrate into IndexedDB on the same address. If you used the previous AbyssWatcher2 Pages address, export an encrypted backup from that installation and restore it on the CipherVaults site. Browser storage belongs to each address. [GitHub Pages](https://ciphervaults.github.io/Mizan/)
 - Use **Restore backup** to replace a ledger, or **Merge backup** to review additions and choose which version to keep when records conflict.
 
 ## Get started

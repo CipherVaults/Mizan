@@ -116,7 +116,7 @@ fn stringify(error: impl fmt::Display) -> String {
     error.to_string()
 }
 fn open_releases() -> Result<()> {
-    const URL: &str = "https://github.com/AbyssWatcher2/Mizan/releases/latest";
+    const URL: &str = "https://github.com/CipherVaults/Mizan/releases/latest";
     #[cfg(target_os = "windows")]
     let mut command = {
         let mut process = std::process::Command::new("rundll32.exe");
