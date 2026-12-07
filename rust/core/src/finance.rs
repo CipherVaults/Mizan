@@ -7,6 +7,8 @@ pub const MEASURES: &[&str] = &[
     "income",
     "spending",
     "cash flow",
+    "budget",
+    "budget actual",
     "budget variance",
     "balance",
     "debt",
@@ -26,7 +28,7 @@ pub const CHARTS: &[&str] = &[
 ];
 pub fn valid_tile(tile: &Tile) -> bool {
     CHARTS.contains(&tile.chart.as_str())
-        && MEASURES.contains(&tile.measure.as_str())
+        && (MEASURES.contains(&tile.measure.as_str()) || tile.measure.starts_with("custom:"))
         && GROUPS.contains(&tile.group.as_str())
         && (tile.column.is_empty() || GROUPS.contains(&tile.column.as_str()))
         && tile.width <= 2
@@ -296,13 +298,15 @@ pub struct Cell {
     pub column: String,
     pub amount: i64,
     pub ids: Vec<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub percentage: bool,
 }
 /// Filters outside a snapshot or budget measure's scope are left to the transaction tiles.
 pub fn interactive_report_filter(filter: &Filter, measure: &str) -> Filter {
     let mut filter = filter.clone();
     if matches!(
         measure,
-        "balance" | "net worth" | "debt" | "budget variance"
+        "balance" | "net worth" | "debt" | "budget" | "budget actual" | "budget variance"
     ) {
         filter.point = None;
         filter.kind.clear();
@@ -311,7 +315,7 @@ pub fn interactive_report_filter(filter: &Filter, measure: &str) -> Filter {
         filter.slicers.project.clear();
         filter.slicers.kind.clear();
         filter.slicers.currency.clear();
-        if measure == "budget variance" {
+        if matches!(measure, "budget" | "budget actual" | "budget variance") {
             filter.account.clear();
             filter.slicers.account.clear();
         } else {
@@ -330,6 +334,14 @@ pub fn report(
     column: &str,
     today: NaiveDate,
 ) -> Result<Vec<Cell>> {
+    if let Some(id) = measure.strip_prefix("custom:") {
+        let measure = ledger
+            .measures
+            .iter()
+            .find(|row| row.id == id)
+            .ok_or("This saved calculation is unavailable.")?;
+        return crate::calculate_measure(ledger, filter, measure, group, column, today);
+    }
     if !MEASURES.contains(&measure)
         || !GROUPS.contains(&group)
         || (!column.is_empty() && !GROUPS.contains(&column))
@@ -423,14 +435,15 @@ pub fn report(
             insert("Total", actual_end);
         }
     } else {
-        let budget = measure == "budget variance";
+        let budget = matches!(measure, "budget" | "budget actual" | "budget variance");
         if budget
             && (!matches!(group, "none" | "month" | "category")
-                || !matches!(column, "" | "none")
+                || !matches!(column, "" | "none" | "month" | "category")
+                || group == column && group != "none"
                 || !filter.account.is_empty()
                 || !filter.project.is_empty())
         {
-            return fail("Budget variance supports the ledger, month, or category grouping.");
+            return fail("Budget analysis supports distinct month and category axes.");
         }
         let key = |dimension: &str, row: &Fact<'_>| {
             if dimension == "month" && budget {
@@ -447,11 +460,10 @@ pub fn report(
         {
             let amount = match (measure, row.entry.kind.as_str()) {
                 ("income" | "cash flow", "income")
-                | ("spending", "expense")
+                | ("spending" | "budget actual", "expense")
                 | ("cash flow" | "budget variance", "refund") => row.amount,
-                ("spending", "refund") | ("cash flow" | "budget variance", "expense") => {
-                    -row.amount
-                }
+                ("spending" | "budget actual", "refund")
+                | ("cash flow" | "budget variance", "expense") => -row.amount,
                 _ => continue,
             };
             let value = cells
@@ -467,16 +479,19 @@ pub fn report(
             value.0 += amount;
             value.1.insert(row.entry.id.clone());
         }
-        if budget {
+        if matches!(measure, "budget" | "budget variance") {
             let mut cycle =
                 cycle_start(filter.from.unwrap_or(range_end), ledger.settings.start_day);
             let through = cycle_start(range_end, ledger.settings.start_day);
+            if through.signed_duration_since(cycle).num_days() > 36_600 {
+                return fail("Choose a budget range of 100 years or less.");
+            }
             while cycle <= through {
                 for budget_row in &ledger.budgets {
                     if !includes(&filter.slicers.category, &budget_row.category) {
                         continue;
                     }
-                    if group == "category" {
+                    if group == "category" || column == "category" {
                         if budget_row.category.is_empty()
                             || (!filter.category.is_empty()
                                 && filter.category != budget_row.category)
@@ -488,12 +503,17 @@ pub fn report(
                     {
                         continue;
                     }
-                    let row = match group {
+                    let budget_key = |axis| match axis {
                         "month" => cycle.format("%Y-%m").to_string(),
                         "category" => budget_row.category.clone(),
-                        _ => "Total".into(),
+                        _ => String::new(),
                     };
-                    cells.entry((row, String::new())).or_default().0 += budget_row.amount;
+                    let row = if group == "none" {
+                        "Total".into()
+                    } else {
+                        budget_key(group)
+                    };
+                    cells.entry((row, budget_key(column))).or_default().0 += budget_row.amount;
                 }
                 let Some(next) = cycle.checked_add_months(Months::new(1)) else {
                     break;
@@ -509,6 +529,7 @@ pub fn report(
             column,
             amount,
             ids: ids.into_iter().collect(),
+            percentage: false,
         })
         .collect())
 }

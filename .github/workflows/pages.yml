@@ -44,7 +44,7 @@ jobs:
       - name: Version the app files and offline cache
         run: |
           sed -i "1s/';$/-${GITHUB_SHA}';/" dist/sw.js
-          for file in app.js model.js style.css backup.js workspace.js v1-storage.js engine/mizan_core.js engine/mizan_core_bg.wasm; do
+          for file in app.js app-lock.js app-lock.svg model.js style.css backup.js workspace.js v1-storage.js engine/mizan_core.js engine/mizan_core_bg.wasm; do
             sed -i "s|\./$file|./$file?v=${GITHUB_SHA}|g" dist/index.html dist/app.js dist/sw.js dist/workspace.js dist/engine/mizan_core.js
           done
           sed -i "s|mizan_core_bg.wasm'|mizan_core_bg.wasm?v=${GITHUB_SHA}'|g" dist/engine/mizan_core.js

@@ -8,9 +8,9 @@ Mizan is a local-first personal finance app. Log expenses and income by hand, tr
 
 Mizan’s native desktop app uses Rust, Iced, and SQLite. The PWA uses the same financial engine through WebAssembly and saves your ledger in IndexedDB. Both apps run locally and support the same encrypted ledger backups.
 
-The Windows app uses the web app’s Source Sans 3 typography, light and dark palettes, and dashboard layout. The sample ledger is available on both platforms.
+Windows and the web app use the same Source Sans 3 typography and navy and blue design in light and dark themes. The sample ledger is available on both platforms.
 
-- Install **Mizan-Setup.exe** from GitHub Releases on 64-bit Windows. The v1.1.0 installer adds a **Mizan** desktop shortcut and a Start menu shortcut for the current user. Windows stores the ledger in `%LOCALAPPDATA%\Mizan`, where it remains available after an installer upgrade. In Settings, **Check for updates** opens the official releases page. [GitHub Releases](https://github.com/AbyssWatcher2/Mizan/releases)
+- Install **Mizan-Setup.exe** from GitHub Releases on 64-bit Windows. The installer adds a **Mizan** desktop shortcut and a Start menu shortcut for the current user. Windows stores the ledger in `%LOCALAPPDATA%\Mizan`, where it remains available after an installer upgrade. In Settings, **Check for updates** opens the official releases page. [GitHub Releases](https://github.com/AbyssWatcher2/Mizan/releases)
 - Open **Mizan on GitHub Pages** in a browser or install it from your phone’s home-screen menu. Existing browser ledgers migrate into IndexedDB. Mizan keeps the previous browser copy for recovery. [GitHub Pages](https://abysswatcher2.github.io/Mizan/)
 - Use **Restore backup** to replace a ledger, or **Merge backup** to review additions and choose which version to keep when records conflict.
 
@@ -20,7 +20,7 @@ The Windows app uses the web app’s Source Sans 3 typography, light and dark pa
 2. Choose **Open my ledger** to start your own, then tap **+** or **New entry** to log a transaction.
 3. Use **Settings → Data & backups** to save a copy of your ledger.
 
-The v1.1.0 interface uses labeled icons for common actions. In **New entry**, open **More details** for notes, projects, and favorites.
+On Windows and in the browser, press **Ctrl+F** to search the Activity table or open **Find an entry** from another page. Activity shows an **Undo** action after an edit or deletion. In **New entry**, open **More details** for notes, projects, and favorites.
 
 ![Native Mizan desktop app showing net cash flow, spending by category, and account balances](docs/screenshots/native-overview-egp.png)
 
@@ -52,6 +52,11 @@ Screenshots show the sample ledger. The USD entry uses an illustrative exchange 
 
 Use **Reports** to set a date range and select one or more accounts, categories, projects, entry types, and original currencies. Select a chart point or use **Filter** on a table result to filter the other transaction visuals. **View entries** shows the records behind a result and its subtotal. Budget tiles use date and category filters. Balance, debt, and net-worth tiles use dates and accounts. Arrange your tiles, save filtered views, or export the matching transactions as CSV.
 
+- Open **Report Builder** to create a dashboard with your choice of chart, measure, rows, and columns. **Budget vs Actual** includes monthly pivots for budget, actual spending, and remaining budget by category. **Spending** can switch between donut, bars, and table with its filters in place.
+- Create a **Calculated measure** for a sum, difference, percentage, or trailing three months. Select the saved measure when building another report. Mizan displays a percentage only where the denominator is nonzero.
+- From **Settings**, import a UTF-8 CSV or an Excel `.xlsx` worksheet. Map its date, description, and signed amount columns. Save the mapping as an import profile to reuse across statements with the same headers. Review possible matches and duplicates before committing entries.
+- In **Planning workspace**, compare saved scenarios with the baseline by lowest balance, date, and ending balance. **Savings goal seek** uses the target, amount already saved, first payment date, and deadline to calculate equal monthly contributions without interest.
+
 Charts show exact amounts alongside their category, account, project, entry type, or date. Donut charts pair each slice color with its label and amount. Pivot and stacked reports label both dimensions, so you can see which group each number belongs to.
 
 Use **Copy link** on a filtered report or **Copy entry link** in an entry. Open the URL in the same browser profile or paste the desktop link into **Open link** on the same Windows installation. The link identifies a view or entry stored in the local ledger and contains no transaction details.
@@ -81,6 +86,8 @@ Open the live app online once so it can prepare for offline use. Mizan checks fo
 ## Data and backups
 
 Mizan runs without sign-in or bank connections. Ledger data in the browser and Windows database is stored as plaintext on its device. Use **Settings** to save a password-encrypted backup before moving devices, clearing browser data, or uninstalling. Keep the backup password separately. Anyone with an unencrypted backup or CSV can read it.
+
+**Settings → App lock** asks for a password when Mizan opens and gives you a **Lock now** action. The app lock protects the contents of the window. Windows permissions or browser storage control access to the local ledger file. App lock settings belong to this installation or browser profile. The encrypted backup password is set separately.
 
 ## How amounts are counted
 

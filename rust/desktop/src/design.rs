@@ -49,29 +49,41 @@ pub struct Palette {
     pub accent: Color,
     pub tint: Color,
     pub danger: Color,
+    pub fill: Color,
+    pub rail_text: Color,
+    pub rail_line: Color,
+    pub rail_selected: Color,
 }
 
 pub const LIGHT: Palette = Palette {
-    bg: color!(0xf7f6f1),
-    rail: color!(0xf1efe7),
-    paper: color!(0xfdfcf8),
-    ink: color!(0x192e27),
-    muted: color!(0x58685e),
-    border: color!(0xe4e2d8),
-    accent: color!(0x245b4c),
-    tint: color!(0xe5ece1),
-    danger: color!(0x9b402e),
+    bg: color!(0xf3f6fb),
+    rail: color!(0x121b2b),
+    paper: color!(0xffffff),
+    ink: color!(0x172238),
+    muted: color!(0x536480),
+    border: color!(0xd7e0ec),
+    accent: color!(0x254bd6),
+    fill: color!(0x254bd6),
+    tint: color!(0xe8eeff),
+    danger: color!(0xa3324b),
+    rail_text: color!(0xb9c6dc),
+    rail_line: color!(0x28364d),
+    rail_selected: color!(0x243653),
 };
 pub const DARK: Palette = Palette {
-    bg: color!(0x151d19),
-    rail: color!(0x18231e),
-    paper: color!(0x1e2922),
-    ink: color!(0xf1f0e6),
-    muted: color!(0xb2bfb2),
-    border: color!(0x354238),
-    accent: color!(0xa5ceb9),
-    tint: color!(0x2c4034),
-    danger: color!(0xefac9a),
+    bg: color!(0x101825),
+    rail: color!(0x0d1421),
+    paper: color!(0x182233),
+    ink: color!(0xf1f5fc),
+    muted: color!(0xafbbd1),
+    border: color!(0x35435b),
+    accent: color!(0x9bb2ff),
+    fill: color!(0x3659dc),
+    tint: color!(0x243760),
+    danger: color!(0xff9fb2),
+    rail_text: color!(0xb9c6dc),
+    rail_line: color!(0x243047),
+    rail_selected: color!(0x213251),
 };
 
 pub fn palette(theme: &Theme) -> Palette {
@@ -113,7 +125,7 @@ pub fn badge<'a>(name: &str, p: Palette) -> Container<'a, Message> {
 }
 
 pub fn title<'a>(label: impl iced::widget::text::IntoFragment<'a>) -> Text<'a> {
-    text(label).size(46).font(BOLD)
+    text(label).size(36).font(BOLD)
 }
 
 pub fn section<'a>(label: impl iced::widget::text::IntoFragment<'a>) -> Text<'a> {
@@ -152,21 +164,18 @@ pub fn panel<'a>(
 pub fn primary<'a>(content: impl Into<Element<'a, Message>>) -> Button<'a, Message> {
     button(content).padding([11, 14]).style(|theme, status| {
         let p = palette(theme);
-        let dark = p.bg == DARK.bg;
         let fill = match status {
-            button::Status::Hovered if dark => color!(0xc0decc),
-            button::Status::Hovered => color!(0x184436),
-            button::Status::Pressed if dark => color!(0x87b5a0),
-            button::Status::Pressed => color!(0x12372d),
+            button::Status::Hovered => color!(0x3155df),
+            button::Status::Pressed => color!(0x203bb0),
             button::Status::Disabled => p.tint,
-            _ => p.accent,
+            _ => p.fill,
         };
         button::Style {
             background: Some(fill.into()),
             text_color: if status == button::Status::Disabled {
                 p.muted
             } else {
-                p.paper
+                Color::WHITE
             },
             border: Border {
                 radius: 9.into(),
@@ -220,7 +229,7 @@ fn action_label<'a>(name: &str, label: impl Into<String>, on_accent: bool) -> El
             icon_paths::path(name)
         ).into_bytes())).width(16).height(16).style(move |theme, _| {
             let p = palette(theme);
-            svg::Style {color: Some(if on_accent { p.paper } else { p.accent })}
+            svg::Style {color: Some(if on_accent { Color::WHITE } else { p.accent })}
         }),
         text(label.into()).font(SEMIBOLD).size(15)
     ].spacing(7).align_y(Alignment::Center).into()
@@ -312,16 +321,17 @@ pub fn nav<'a>(
     p: Palette,
 ) -> Button<'a, Message> {
     let font = if selected { BOLD } else { SEMIBOLD };
-    let color = if selected { p.accent } else { p.muted };
+    let color = if selected { Color::WHITE } else { p.rail_text };
     button(
         row![icon(glyph, 18., color), text(label).font(font).size(16)]
             .spacing(11)
             .align_y(Alignment::Center),
     )
     .width(Length::Fill)
-    .padding([12, 12])
+    .padding([9, 11])
     .style(move |_, status| button::Style {
-        background: (selected || status == button::Status::Hovered).then_some(p.tint.into()),
+        background: (selected || status == button::Status::Hovered)
+            .then_some(p.rail_selected.into()),
         text_color: color,
         border: Border {
             radius: 9.into(),

@@ -12,11 +12,13 @@ web = ["dep:wasm-bindgen"]
 [dependencies]
 aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc"] }
 base64 = "0.22"
+calamine = { version = "0.39", default-features = false, features = ["dates"] }
 chrono.workspace = true
 csv = "1"
 pbkdf2 = "0.12"
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.10"
+subtle = "2"
 zip = { version = "2", default-features = false }
 wasm-bindgen = { version = "0.2", optional = true }

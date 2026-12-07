@@ -4,7 +4,13 @@ use iced::{Element, Length};
 use mizan_core::{Filter, Ledger, ReportPoint, Tile};
 use serde::{Deserialize, Serialize};
 
-pub const BUILT_INS: &[&str] = &["Cash flow", "Spending", "Budgets", "Net worth & debt"];
+pub const BUILT_INS: &[&str] = &[
+    "Spending",
+    "Cash flow",
+    "Budget vs Actual",
+    "Budgets",
+    "Net worth & debt",
+];
 
 pub fn dimension(group: &str) -> &'static str {
     match group {
@@ -58,6 +64,25 @@ pub fn dimension_value(ledger: &Ledger, group: &str, key: &str) -> String {
 }
 
 pub fn built_in(name: &str) -> Vec<Tile> {
+    if name == "Budget vs Actual" {
+        return [
+            ("Budget", "budget"),
+            ("Actual spending", "budget actual"),
+            ("Budget remaining", "budget variance"),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(i, (title, measure))| Tile {
+            id: i.to_string(),
+            title: title.into(),
+            chart: "pivot".into(),
+            measure: measure.into(),
+            group: "category".into(),
+            column: "month".into(),
+            width: 2,
+        })
+        .collect();
+    }
     let tiles: &[(&str, &str, &str, &str)] = match name {
         "Spending" => &[("Spending by category", "donut", "spending", "category")],
         "Budgets" => &[("Budget remaining", "bar", "budget variance", "category")],
@@ -247,6 +272,23 @@ impl ReportState {
         };
         let mut bar = row![].spacing(7);
         let mut picked = row![].spacing(6);
+        if self.filter.from.is_some() || self.filter.through.is_some() {
+            let limit = |date: Option<chrono::NaiveDate>| {
+                date.map_or("Any date".into(), |date| date.to_string())
+            };
+            picked = picked.push(
+                design::glyph_button(
+                    "close",
+                    format!(
+                        "{} to {}",
+                        limit(self.filter.from),
+                        limit(self.filter.through)
+                    ),
+                    true,
+                )
+                .on_press(Message::ClearReportDates),
+            );
+        }
         let mut options = None;
         for (key, caption, choices, selected) in dimensions {
             let title = if selected.is_empty() {

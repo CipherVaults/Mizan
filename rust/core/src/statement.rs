@@ -1,9 +1,10 @@
 use crate::{decimal, fail, parse_amount, Entry, Filter, Ledger, Result};
+use calamine::{open_workbook_from_rs, Data, Reader, Xlsx};
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, io::Cursor};
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Mapping {
     pub date: usize,
     pub description: usize,
@@ -12,6 +13,148 @@ pub struct Mapping {
     pub invert: bool,
     #[serde(default)]
     pub day_first: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct ImportProfile {
+    pub id: String,
+    pub name: String,
+    pub date: String,
+    pub description: String,
+    pub amount: String,
+    pub day_first: bool,
+    pub invert: bool,
+}
+
+impl ImportProfile {
+    pub fn valid(&self) -> bool {
+        let fields = [&self.date, &self.description, &self.amount];
+        fields
+            .iter()
+            .all(|f| !f.trim().is_empty() && f.len() <= 512)
+            && fields.into_iter().collect::<BTreeSet<_>>().len() == 3
+    }
+
+    pub fn mapping(&self, headers: &[String]) -> Result<Mapping> {
+        let lookup = |header: &str| {
+            let mut matches = headers
+                .iter()
+                .enumerate()
+                .filter(|(_, h)| h.trim() == header);
+            match (matches.next(), matches.next()) {
+                (Some((index, _)), None) => Ok(index),
+                _ => Err(format!(
+                    "The import profile needs exactly one column named {header}."
+                )),
+            }
+        };
+        Ok(Mapping {
+            date: lookup(&self.date)?,
+            description: lookup(&self.description)?,
+            amount: lookup(&self.amount)?,
+            invert: self.invert,
+            day_first: self.day_first,
+        })
+    }
+
+    pub fn from_mapping(
+        id: String,
+        name: String,
+        headers: &[String],
+        mapping: &Mapping,
+    ) -> Result<Self> {
+        let field = |index| {
+            headers
+                .get(index)
+                .map(|h: &String| h.trim().to_owned())
+                .ok_or("Select a valid statement column.")
+        };
+        let profile = Self {
+            id,
+            name,
+            date: field(mapping.date)?,
+            description: field(mapping.description)?,
+            amount: field(mapping.amount)?,
+            day_first: mapping.day_first,
+            invert: mapping.invert,
+        };
+        profile.mapping(headers)?;
+        if !profile.valid() {
+            return fail("Choose three distinct statement columns.");
+        }
+        Ok(profile)
+    }
+}
+
+const MAX_STATEMENT_BYTES: usize = 8 * 1024 * 1024;
+
+fn open_statement_workbook(bytes: &[u8]) -> Result<Xlsx<Cursor<&[u8]>>> {
+    if bytes.is_empty() || bytes.len() > MAX_STATEMENT_BYTES {
+        return fail("Choose an Excel workbook up to 8 MiB.");
+    }
+    let mut archive =
+        zip::ZipArchive::new(Cursor::new(bytes)).map_err(|_| "Invalid Excel workbook.")?;
+    if archive.len() > 512 {
+        return fail("This workbook contains too many files.");
+    }
+    let mut size = 0u64;
+    for index in 0..archive.len() {
+        let file = archive
+            .by_index_raw(index)
+            .map_err(|_| "Invalid Excel workbook.")?;
+        size = size.saturating_add(file.size());
+        if size > 32 * 1024 * 1024 {
+            return fail("This workbook is too large after decompression.");
+        }
+    }
+    open_workbook_from_rs(Cursor::new(bytes))
+        .map_err(|e| format!("Cannot open the Excel workbook: {e}"))
+}
+
+pub fn statement_sheets(bytes: &[u8]) -> Result<Vec<String>> {
+    let names = open_statement_workbook(bytes)?.sheet_names();
+    if names.is_empty() {
+        return fail("This workbook has no worksheets.");
+    }
+    Ok(names)
+}
+
+pub fn statement_sheet_csv(bytes: &[u8], sheet: &str) -> Result<String> {
+    let mut workbook = open_statement_workbook(bytes)?;
+    let range = workbook
+        .worksheet_range(sheet)
+        .map_err(|e| format!("Cannot read the worksheet: {e}"))?;
+    let (rows, columns) = range.get_size();
+    if rows < 2
+        || !(3..=256).contains(&columns)
+        || rows > 50_000
+        || rows.saturating_mul(columns) > 500_000
+    {
+        return fail("Choose a worksheet with a header row and up to 50,000 rows and 256 columns.");
+    }
+    let mut writer = csv::Writer::from_writer(Vec::new());
+    for (index, row) in range.rows().enumerate() {
+        if index != 0 && row.iter().all(|cell| cell == &Data::Empty) {
+            continue;
+        }
+        writer
+            .write_record(row.iter().map(|cell| {
+                match cell {
+                    Data::DateTime(date) => date
+                        .as_datetime()
+                        .map(|d| d.date().to_string())
+                        .unwrap_or_default(),
+                    Data::DateTimeIso(date) => date.split('T').next().unwrap_or(date).into(),
+                    other => other.to_string(),
+                }
+            }))
+            .map_err(|e| e.to_string())?;
+        if writer.get_ref().len() > MAX_STATEMENT_BYTES {
+            return fail("This worksheet exceeds 8 MiB of statement data.");
+        }
+    }
+    let data = writer.into_inner().map_err(|e| e.to_string())?;
+    bounded(std::str::from_utf8(&data).map_err(|e| e.to_string())?).map(str::to_owned)
 }
 #[derive(Debug, Serialize)]
 pub struct StatementRow {
@@ -32,7 +175,7 @@ pub fn statement_headers(text: &str) -> Result<Vec<String>> {
         .map_err(|e| format!("Cannot read CSV headers: {e}"))
 }
 fn bounded(text: &str) -> Result<&str> {
-    if text.len() > 8 * 1024 * 1024 {
+    if text.len() > MAX_STATEMENT_BYTES {
         return fail("This statement exceeds 8 MiB.");
     }
     Ok(text.trim_start_matches('\u{feff}'))
@@ -46,6 +189,14 @@ pub fn statement_preview(
     let text = bounded(text)?;
     if !ledger.accounts.iter().any(|a| a.id == account) {
         return fail("Select an account for this statement.");
+    }
+    if [mapping.date, mapping.description, mapping.amount]
+        .into_iter()
+        .collect::<BTreeSet<_>>()
+        .len()
+        != 3
+    {
+        return fail("Choose three distinct statement columns.");
     }
     let mut reader = csv::Reader::from_reader(text.as_bytes());
     let mut rows = Vec::new();

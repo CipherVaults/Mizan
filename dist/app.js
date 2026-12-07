@@ -1,4 +1,5 @@
 import { palette, currencies, accountTypes, intervals, uid, today, asDate, monthKey, moveMonth, cycleKey, inCycle, minor, emptyLedger, demoLedger, accountBalance as legacyBalance, categoryParts, summarize as legacySummary, addDays, billOccurrences, validLedger, entryCurrencyOptions, enteredAmount, exchangeRate, convertAmount, hasLedgerAmounts, upgradeLedger } from './model.js';
+import {lockKey,createLock,verifyLock} from './app-lock.js';
 import { readBackup, isEncryptedBackup, encryptBackup, decryptBackup } from './backup.js';
 
 import {emptyExtras, workspace} from './workspace.js';
@@ -15,6 +16,7 @@ const glyphs = {
   insights:'M4 19V5m0 14h16M8 15v-3m4 3V8m4 7V5', wallet:'M3 6h17v14H3a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1Zm15 4h4v6h-4a3 3 0 0 1 0-6Z M2 7l15-4v3',
   settings:'M10 3h4l.5 3 2 .9 2.6-1.7 2 3.4-2.4 2v2.2l2.4 2-2 3.4-2.7-1.1-2 .9-.4 3h-4l-.5-3-2-.9-2.7 1.1-2-3.4 2.4-2v-2.2l-2.4-2 2-3.4L7.5 7l2-.9z M15 12a3 3 0 1 0-6 0 3 3 0 1 0 6 0',
   plus:'M12 5v14M5 12h14', close:'m6 6 12 12M18 6 6 18', left:'m15 18-6-6 6-6', right:'m9 18 6-6-6-6',
+  search:'M21 21l-5-5M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0Z',
   lock:'M7 10V7a5 5 0 0 1 10 0v3M5 10h14v11H5z M12 14v3',
   eye:'M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Zm10 3a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z',
   'eye-off':'M3 3l18 18 M7 7c-3 2-5 5-5 5s3.5 6 10 6c2 0 3.7-.5 5-1.2M10 6.3c.6-.2 1.3-.3 2-.3 6.5 0 10 6 10 6s-.8 1.3-2.2 2.7',
@@ -53,10 +55,16 @@ let readError = false;
 function readStorage(key) {
   try { return localStorage.getItem(key); } catch { readError = true; return null; }
 }
+let lockRecord = readStorage(lockKey);
+let appLocked = lockRecord !== null;
+let lockError = '';
+let undoEntry;
+let highlightedEntry;
 let storedSnapshot = readStorage(storageKey);
 let database;
 let changes;
 let engine;
+let workbook;
 if (globalThis.indexedDB) {
   try {
     const module = await import('./engine/mizan_core.js');
@@ -64,6 +72,7 @@ if (globalThis.indexedDB) {
     const opened = await openLedgerDatabase(storedSnapshot);
     database = opened.db;
     engine = module.calculate;
+    workbook = module.statement_workbook;
     storedSnapshot = opened.raw;
     if (globalThis.BroadcastChannel) changes = new BroadcastChannel('mizan-ledger-changes');
   } catch (error) {
@@ -114,7 +123,7 @@ function notify(message) {
   toastTimer = setTimeout(() => { toast.textContent = ''; }, 3200);
 }
 async function save(next, message, replaceUnreadable = false, expected = storedSnapshot) {
-  if (engine) next = calc({op:'validate'},next);
+  if (engine) next = emptyExtras(calc({op:'validate'},next));
   else if (!validLedger(next)) throw new Error('The change conflicts with an existing entry. Check the amount, date, or linked records.');
   if (mode === 'personal' || replaceUnreadable) {
     if (readError && !replaceUnreadable) throw new Error('Mizan could not read local storage. Restore a backup to replace it, or check browser storage permissions.');
@@ -142,10 +151,14 @@ async function save(next, message, replaceUnreadable = false, expected = storedS
     readError = false;
   } else demo = next;
   ledger = next;
+  undoEntry=undefined;
+  highlightedEntry=undefined;
   render();
   if (message) notify(message);
 }
 function changeMode(next) {
+  undoEntry=undefined;
+  highlightedEntry=undefined;
   if (next === 'personal') {
     try { localStorage.setItem(modeKey, 'personal'); } catch { readError = true; }
   }
@@ -343,13 +356,28 @@ function startUpdateChecks() {
 function render() {
   reloadWhenReady();
   document.documentElement.dataset.theme = ledger.settings.theme;
+  if (appLocked) {
+    document.title = 'Mizan is locked';
+    app.innerHTML = `<div class="lock-screen"><section class="lock-card" aria-labelledby="lock-title">
+      <img src="./app-lock.svg" width="54" height="54" alt=""><h1 id="lock-title">Mizan is locked</h1>
+      <p>Enter your password to open your ledger.</p><form id="unlock-app">
+      ${label('Password',textInput('password','','type="password" maxlength="512" autocomplete="current-password" required'))}
+      <p class="lock-error" role="alert">${e(lockError)}</p><button type="submit" class="primary">Unlock</button></form></section></div>`;
+    document.querySelector('#unlock-app input')?.focus();
+    return;
+  }
   document.title = `Mizan — ${titles[view]}`;
   const screens = {home:homePage,activity:activityPage,accounts:accountsPage,plan:planPage,insights:insightsPage,settings:settingsPage,reports:financeWorkspace.reportsPage,finance:financeWorkspace.planning};
   const sharedNotice = readError && mode === 'personal' ? `<div class="demo"><p>${icon('info',16)}Local data could not be read.</p>${button('Data settings','go','link-btn','',dataView('settings'))}</div>` : '';
   const demoNotice = mode === 'demo' ? `<div class="demo"><p>${icon('info',15)}Sample ledger · changes are temporary</p>${button('Open my ledger','personal','link-btn')}</div>` : '';
-  app.innerHTML = `<div class="layout"><aside class="sidebar">${brand()}${button('New entry','new-entry','primary','plus')}<nav class="nav" aria-label="Main navigation">${navs.map(nav).join('')}${engine ? nav(['reports','Reports','insights'])+nav(['finance','Planning workspace','plan']) : ''}</nav><div class="sidebar-bottom">${nav(['settings','Settings','settings'])}<p class="local-note">${icon('lock',14)} Stored on this device</p></div></aside>
+  app.innerHTML = `<div class="layout"><aside class="sidebar">${brand()}<p class="rail-ledger">${mode==='demo'?'Sample ledger':'Local ledger'}</p><nav class="nav" aria-label="Main navigation">${navs.map(nav).join('')}${engine ? nav(['reports','Reports','insights'])+nav(['finance','Planning workspace','plan']) : ''}</nav><div class="sidebar-bottom">${nav(['settings','Settings','settings'])}<p class="local-note">${icon('lock',14)} Stored on this device</p></div></aside>
     <header class="mobile-header">${brand()}<div class="inline-actions">${engine ? iconButton('Open Reports','go','reports',dataView('reports')) : ''}${iconButton('Settings','go','settings',dataView('settings'))}</div></header>
-    <main id="main">${demoNotice}${sharedNotice}${screens[view]()}</main>
+    <div class="desktop-workspace"><div class="workspace-header"><span>Personal ledger</span><div class="inline-actions">
+      ${lockRecord?button('Lock now','lock-now','secondary','lock'):''}
+      ${button(view==='activity'?'Find an entry':'Find an entry  ·  Ctrl+F','global-find','secondary','search')}${button('New entry','new-entry','primary','plus')}
+      </div></div><main id="main">${demoNotice}${sharedNotice}
+      ${undoEntry ? `<div class="undo-banner" role="status"><strong>${e(undoEntry.message)}</strong>${button('Undo','undo-entry','secondary','back')}</div>` : ''}
+      ${screens[view]()}</main></div>
     <nav class="mobile-nav" aria-label="Main navigation">${nav(navs[0])}${nav(navs[1])}${button('','new-entry','primary','plus','aria-label="New entry"')}${nav(navs[3])}${nav(navs[4])}</nav></div>`;
 }
 
@@ -396,7 +424,7 @@ function activityRow(entry) {
   const account = entry.type === 'transfer' ? `${acc(entry.account)?.name} → ${acc(entry.to)?.name}` : acc(entry.account)?.name;
   const glyph = entry.type === 'transfer' || entry.type === 'refund' ? entry.type : cat(entry.category)?.icon;
   const signal = { income:'+', refund:'+', expense:'−', transfer:'' }[entry.type];
-  return `<button type="button" class="item-row activity-row" data-action="edit-entry" ${attrId(entry.id)}>${rowIcon(glyph)}
+  return `<button type="button" class="item-row activity-row ${highlightedEntry===entry.id?'entry-highlight':''}" data-action="edit-entry" ${attrId(entry.id)}>${rowIcon(glyph)}
     <span><strong>${e(entry.name)}</strong><small class="desktop-label">${e(dateText(entry.date))}</small><small class="compact-label">${e(category)} · ${e(dateText(entry.date))}</small></span>
     <span class="row-cell">${e(category)}</span><span class="row-cell">${e(account)}</span>
     <span class="sign ${['income','refund'].includes(entry.type) ? 'positive' : ''}">${ledger.settings.hide ? '••••' : e(signal + money(enteredAmount(entry),entry.foreign?.currency))}
@@ -476,9 +504,9 @@ function activityResults() {
   }).join('') + '</div>';
 }
 function activityPage() {
-  const drillSummary=reportDetail ? `<div class="report-detail">${button('Back to report','back-to-report','ghost')}<span>${e(reportDetail.title)} · ${e(money(reportDetail.amount))} in the selected result</span></div>` : '';
+  const drillSummary=reportDetail ? `<div class="report-detail">${button('Back to report','back-to-report','ghost')}<span>${e(reportDetail.title)} · ${e(reportDetail.percentage && !ledger.settings.hide ? (reportDetail.amount/100).toFixed(2)+'%' : money(reportDetail.amount))} in the selected result</span></div>` : '';
   return heading('Activity',button('New entry','new-entry','primary','plus')) + `<div class="page-stack">${drillSummary}${panel('Transactions',`<form class="filter" id="filters" role="search">
-    ${label('Search',textInput('q',filters.q,'type="search" placeholder="Find an entry"'))}
+    ${label('Search',textInput('q',filters.q,'type="search" placeholder="Search this table · Ctrl+F"'))}
     ${label('Type',select('type',[['','All types'],['expense','Expense'],['income','Income'],['transfer','Transfer'],['refund','Refund'],['spending','Expenses and refunds'],['cashflow','Cash flow']],filters.type))}
     ${label('Category',select('category',[['','All categories'],...ledger.categories.map(c => [c.id,c.name])],filters.category))}
     ${label('Account',select('account',[['','All accounts'],...accountOptions()],filters.account))}
@@ -624,13 +652,14 @@ function settingsPage() {
   const install = `<p class="small muted">On iPhone, open Mizan in Safari and choose <strong>Share → Add to Home Screen</strong>. On Android, open it in Chrome and choose <strong>Install app</strong> or <strong>Add to Home screen</strong> from the menu.</p>`;
   const about = '<p class="small muted">Published by CipherVaults. Credits to Mohamed Sayed.</p>';
   return heading('Settings') + `<div class="page-stack"><div class="split-grid">
-    <div class="page-stack">${panel('Preferences',prefs,'',currencyLocked ? 'The ledger currency stays fixed once amounts are recorded. Choose EGP or USD on individual entries.' : 'The ledger currency is used for balances, budgets, and reports.')}${panel('Data & backups',data)}${panel('Favorites',favorites || empty('Save an entry as a favorite to reuse it from the entry form.'))}${panel('App updates',updates)}${panel('Home screen',install,mode === 'personal' ? button('Open sample ledger','demo','link-btn') : '')}${panel('About Mizan',about)}</div>
+    <div class="page-stack">${panel('App lock',appLockSettings())}${panel('Preferences',prefs,'',currencyLocked ? 'The ledger currency stays fixed once amounts are recorded. Choose EGP or USD on individual entries.' : 'The ledger currency is used for balances, budgets, and reports.')}${panel('Data & backups',data)}${panel('Favorites',favorites || empty('Save an entry as a favorite to reuse it from the entry form.'))}${panel('App updates',updates)}${panel('Home screen',install,mode === 'personal' ? button('Open sample ledger','demo','link-btn') : '')}${panel('About Mizan',about)}</div>
     ${panel('Categories',rows,button('Add category','edit-category','secondary','plus'),'Rename, reorder, or archive categories.')}</div></div>`;
 }
 
 let modalSubmit;
 function showDialog(title, content, onSubmit, options = {}) {
-  const { submit = 'Save', actions = '', focus = 'input:not([type=checkbox]), select, textarea' } = options;
+  const { submit = 'Save', actions = '', focus = 'input:not([type=checkbox]), select, textarea', drawer=false } = options;
+  dialog.dataset.layout=drawer?'drawer':'dialog';
   modalSubmit = onSubmit;
   dialog.innerHTML = `<div class="modal-inner"><header class="modal-head"><h2 id="dialog-title">${e(title)}</h2>${iconButton('Close','close','close')}</header>
     <form id="dialog-form" class="modal-body">${content}<p class="form-error" role="alert" hidden></p><footer class="modal-foot">${actions}${onSubmit ? `<button type="submit" class="primary">${icon('check',17)}${e(submit)}</button>` : ''}</footer></form></div>`;
@@ -643,11 +672,12 @@ function formError(message) {
   field.textContent = message;
   field.hidden = false;
 }
-async function update(mutator, message) {
+async function update(mutator, message, entryToUndo) {
+  const previous=ledger;
   const next = structuredClone(ledger);
   mutator(next);
   if (engine) {
-    for (const key of ['accounts','categories','transactions','bills','budgets','goals','projects','favorites','assets','debtPlans','rules','reconciliations','scenarios','reports','monthCloses']) {
+    for (const key of ['accounts','categories','transactions','bills','budgets','goals','projects','favorites','assets','debtPlans','rules','reconciliations','scenarios','reports','measures','importProfiles','monthCloses']) {
       const ids = new Set(next[key].map(item=>item.id));
       const deleted = ledger[key].filter(item=>!ids.has(item.id)).map(item=>item.id);
       const known = next.tombstones[key] ?? [];
@@ -655,6 +685,11 @@ async function update(mutator, message) {
     }
   }
   await save(next,message);
+  if (entryToUndo) {
+    undoEntry={previous,id:entryToUndo,current:ledger,message};
+    highlightedEntry=entryToUndo;
+    render();
+  }
 }
 function put(list, item) {
   const index = list.findIndex(row => row.id === item.id);
@@ -800,9 +835,9 @@ function drawEntry(keepFocus = false) {
     await update(next => {
       put(next.transactions,entry);
       if (data.get('favorite')) next.favorites.push(makeFavorite(entry));
-    },source ? 'Occurrence recorded.' : existing ? 'Entry updated.' : 'Entry added.');
+    },source ? 'Occurrence recorded.' : existing ? 'Entry updated.' : 'Entry added.',existing?.id);
     dialog.close();
-  },{submit:existing ? 'Save changes' : source ? 'Confirm entry' : 'Save entry',actions:existing ? button('Delete','delete-entry','ghost danger') : '',focus:keepFocus ? '' : '[name="amount"]'});
+  },{drawer:true,submit:existing ? 'Save changes' : source ? 'Confirm entry' : 'Save entry',actions:existing ? button('Delete','delete-entry','ghost danger') : '',focus:keepFocus ? '' : '[name="amount"]'});
 }
 function captureDraft() {
   const data = new FormData(dialog.querySelector('form'));
@@ -1070,6 +1105,7 @@ async function copyLocalLink(target) {
   }
 }
 function restoreRoute() {
+  if (appLocked) { render(); return; }
   const route=location.hash.slice(1);
   if (dialog.open) dialog.close();
   try {
@@ -1103,19 +1139,95 @@ function restoreRoute() {
     notify(error.message);
   }
 }
+let reportDrawer;
+function openReportDrawer(detail,report) {
+  reportDrawer={...detail,report};
+  const ids=new Set(detail.ids);
+  const rows=sortEntries(ledger.transactions.filter(entry=>ids.has(entry.id)));
+  const total=detail.percentage && !ledger.settings.hide ? (detail.amount/100).toFixed(2)+'%' : money(detail.amount);
+  showDialog(detail.title,`<div class="page-stack"><strong class="report-metric">${e(total)}</strong>
+    <p class="small muted">${rows.length} matching entries</p>${rows.map(activityRow).join('')}</div>`,
+    null,{drawer:true,actions:button('Open in Activity','open-report-activity','primary','activity')});
+}
 const financeWorkspace = workspace({
   e,button,panel,heading,label,select,textInput,dateInput,textArea,showDialog,empty,icon,copyLink:copyLocalLink,
-  get:()=>ledger,calc,update,render,download,money,notify,put,drop,dialog,
-  drill:(detail,report)=>{
-    reportDetail={...detail,report};
-    selectedEntryIds=new Set(detail.ids);
-    filters=defaultFilters();
-    go('activity','report-entries',{detail:reportDetail});
-  },
+  get:()=>ledger,calc,update,render,download,money,notify,put,drop,dialog,workbook,
+  drill:openReportDrawer,
   snapshot:()=>storedSnapshot,replace:(next,message,expected)=>save(next,message,true,expected),
   personal:()=>mode === 'personal',
 });
+function appLockSettings() {
+  const controls=lockRecord
+    ? button('Lock now','lock-now','primary','lock')+button('Change password','lock-change','secondary')+button('Turn off','lock-disable','secondary')
+    : button('Set password','lock-enable','primary','lock');
+  return `<div class="page-stack"><p>${lockRecord?'On · Mizan asks for a password at startup.':'Off · Require a password when Mizan opens.'}</p>
+    <div class="inline-actions">${controls}</div><p class="small muted">App lock covers the app window. Browser storage controls access to the ledger.</p></div>`;
+}
+function configureLock(mode) {
+  const passwordField=(name,title,autocomplete)=>label(title,textInput(name,'',`type="password" autocomplete="${autocomplete}" maxlength="512" required`));
+  const disable=mode==='disable';
+  const fields=(mode==='enable'?'':passwordField('current','Current password','current-password'))
+    +(disable?'':passwordField('password','Password','new-password')+passwordField('confirmation','Confirm password','new-password')+'<p class="small muted">Use 8 to 256 characters.</p>');
+  showDialog(disable?'Turn off App lock':mode==='enable'?'Set a password':'Change password',fields,async data=>{
+    const original=localStorage.getItem(lockKey);
+    if (original!==lockRecord) throw new Error('App lock changed. Reload Mizan and try again.');
+    if (original && !await verifyLock(original,data.get('current'))) throw new Error('Incorrect current password.');
+    if (disable) {
+      localStorage.removeItem(lockKey);
+      lockRecord=null;
+    } else {
+      const password=data.get('password');
+      if (password!==data.get('confirmation')) throw new Error('The passwords don’t match.');
+      const next=await createLock(password);
+      if (localStorage.getItem(lockKey)!==original) throw new Error('App lock changed. Reload Mizan and try again.');
+      localStorage.setItem(lockKey,next);
+      lockRecord=next;
+    }
+    dialog.close();
+    render();
+    notify(disable?'App lock is off.':'App lock is on.');
+  },{submit:disable?'Turn off lock':'Save password'});
+}
+function lockNow() {
+  lockRecord=localStorage.getItem(lockKey);
+  if (!lockRecord) {render();return;}
+  if (dialog.open) { dialog.close(); dialog.innerHTML=''; }
+  toast.textContent='';
+  appLocked=true;
+  lockError='';
+  undoEntry=undefined;
+  render();
+}
+function findEntries(query) {
+  const needle=query.trim().toLowerCase();
+  const entries=sortEntries(ledger.transactions.filter(entry=>[entry.name, entryCategory(entry), acc(entry.account)?.name].join(' ').toLowerCase().includes(needle)));
+  return entries.length ? entries.slice(0,35).map(activityRow).join('') : empty('No entries match this search.');
+}
+function globalFind() {
+  showDialog('Find an entry',label('Search name, category, or account',textInput('globalQuery','','type="search"'))
+    +`<div id="global-find-results" class="page-stack">${findEntries('')}</div>`,null);
+}
 const actions = {
+  'lock-enable':()=>configureLock('enable'),
+  'lock-change':()=>configureLock('change'),
+  'lock-disable':()=>configureLock('disable'),
+  'lock-now':lockNow,
+  'global-find':globalFind,
+  'open-report-activity':()=>{
+    if (!reportDrawer) return;
+    reportDetail=reportDrawer;
+    selectedEntryIds=new Set(reportDrawer.ids);
+    filters=defaultFilters();
+    dialog.close();
+    go('activity','report-entries',{detail:reportDetail});
+  },
+  'undo-entry':async ()=>{
+    const saved=undoEntry;
+    if (!saved || ledger!==saved.current) throw new Error('This change can no longer be undone.');
+    await save(saved.previous,'Change undone.');
+    highlightedEntry=saved.id;
+    render();
+  },
   ...financeWorkspace.commands,
   'check-update': () => { void checkForUpdate(true); },
   'reload-update': reloadWhenReady,
@@ -1229,7 +1341,7 @@ const actions = {
       await update(next => {
         drop(next.transactions,entry.id);
         for (const item of refunds) drop(next.transactions,item.id);
-      },'Entry deleted.');
+      },'Entry deleted.',entry.id);
       dialog.close();
     });
   },
@@ -1272,6 +1384,7 @@ const actions = {
 };
 
 document.addEventListener('click', async event => {
+  if (appLocked) return;
   const target = event.target.closest('[data-action]');
   const handler = actions[target?.dataset.action];
   if (typeof handler !== 'function') return;
@@ -1279,6 +1392,27 @@ document.addEventListener('click', async event => {
   catch (error) { if (dialog.open) formError(error.message); else notify(error.message); }
 });
 document.addEventListener('submit', async event => {
+  if (event.target.id === 'unlock-app') {
+    event.preventDefault();
+    if (!appLocked) return;
+    const password=new FormData(event.target).get('password');
+    if (event.submitter) event.submitter.disabled=true;
+    const current=localStorage.getItem(lockKey);
+    try {
+      if (!await verifyLock(current,password) || current!==localStorage.getItem(lockKey)) {
+        lockError='Incorrect password. Try again.';
+      } else {
+        appLocked=false;
+        lockRecord=current;
+        lockError='';
+        restoreRoute();
+        return;
+      }
+    } catch { lockError='Could not verify the password in this browser.'; }
+    render();
+    return;
+  }
+  if (appLocked) return;
   if (!['dialog-form','filters','preferences','review-form','v1-filter'].includes(event.target.id)) return;
   event.preventDefault();
   if (event.target.id === 'v1-filter') { financeWorkspace.filter(new FormData(event.target)); return; }
@@ -1312,6 +1446,12 @@ function markUnfinishedEdit(event) {
 }
 
 document.addEventListener('input', event => {
+  if (appLocked) return;
+  if (event.target.name==='globalQuery') {
+    const results=document.querySelector('#global-find-results');
+    if (results) results.innerHTML=findEntries(event.target.value);
+    return;
+  }
   markUnfinishedEdit(event);
   const input=event.target;
   if (engine && input.form?.id === 'dialog-form') {
@@ -1365,6 +1505,19 @@ document.addEventListener('change', event => {
   }
 });
 document.addEventListener('keydown', event => {
+  if (appLocked) return;
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase()==='f') {
+    event.preventDefault();
+    if (dialog.open) return;
+    if (view==='activity') document.querySelector('#filters [name="q"]')?.focus();
+    else globalFind();
+    return;
+  }
+  if ((event.ctrlKey || event.metaKey) && event.key==='Enter' && dialog.open) {
+    event.preventDefault();
+    dialog.querySelector('form')?.requestSubmit();
+    return;
+  }
   if (event.target.getAttribute('role') !== 'tab' || !['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) return;
   event.preventDefault();
   const keys = Object.keys(planTabs);
@@ -1377,9 +1530,19 @@ document.addEventListener('keydown', event => {
 dialog.addEventListener('close', () => {
   if (dialog.open) return;
   modalSubmit = undefined;
+  reportDrawer=undefined;
   syncPersonalLedger();
   reloadWhenReady();
 });
-if (location.hash.startsWith('#link/') || location.hash==='#report-entries') restoreRoute();
+if (!appLocked && (location.hash.startsWith('#link/') || location.hash==='#report-entries')) restoreRoute();
 else render();
+window.addEventListener('storage',event=>{
+  if (event.key!==lockKey) return;
+  lockRecord=event.newValue;
+  if (lockRecord) lockNow();
+  else {
+    appLocked=false;
+    render();
+  }
+});
 startUpdateChecks();

@@ -6,12 +6,12 @@ import {createRequire} from 'node:module';
 import {emptyLedger,today} from '../dist/model.js';
 const {chromium,webkit}=createRequire(import.meta.url)('playwright');
 const browserType=process.env.MIZAN_TEST_BROWSER==='webkit'?webkit:chromium;
-const root=resolve('dist');
+const root=resolve(process.env.MIZAN_WEB_ROOT || 'dist');
 const screenshots=process.env.MIZAN_SCREENSHOTS;
 if (screenshots) await mkdir(screenshots,{recursive:true});
 let networkAvailable=true;
 let shellRevision=1;
-const mime={html:'text/html',js:'text/javascript',css:'text/css',wasm:'application/wasm',webmanifest:'application/manifest+json',woff2:'font/woff2',png:'image/png'};
+const mime={html:'text/html',js:'text/javascript',css:'text/css',wasm:'application/wasm',webmanifest:'application/manifest+json',woff2:'font/woff2',png:'image/png',svg:'image/svg+xml'};
 const server=createServer(async(req,res)=>{
   if(!networkAvailable){req.socket.destroy();return;}
   const url=new URL(req.url,'http://localhost');
@@ -54,17 +54,17 @@ try {
   await page.getByLabel('Suggest category').selectOption('food');
   await page.getByRole('button',{name:'Save',exact:true}).click();
   await page.getByRole('button',{name:'Import statement',exact:true}).click();
-  await page.getByLabel('CSV statement').setInputFiles({
+  await page.getByLabel('CSV or Excel statement').setInputFiles({
     name:'statement.csv',mimeType:'text/csv',buffer:Buffer.from(
       `Date,Description,Amount\r\n${today()},Cafe receipt,-3.00\r\n${today()},Desktop parity expense,-42.00\r\n`
     )
   });
-  await page.getByRole('button',{name:'Map columns',exact:true}).click();
+  await page.getByRole('button',{name:'Continue',exact:true}).click();
   await page.getByLabel('Description column').selectOption('1');
   await page.getByLabel('Signed amount column').selectOption('2');
   await page.getByRole('button',{name:'Preview statement',exact:true}).click();
   const preview=page.getByRole('dialog',{name:'Review statement'});
-  await preview.getByText('Possible match. Review before including.').waitFor();
+  await preview.getByText('Possible duplicate. Review before including.').waitFor();
   assert.equal(await preview.getByRole('checkbox',{name:/Desktop parity expense/}).isChecked(),false);
   assert.equal(await preview.getByRole('combobox',{name:'Category'}).first().inputValue(),'food');
   await preview.getByRole('button',{name:'Import selected',exact:true}).click();
@@ -80,6 +80,9 @@ try {
   await groceries.getByText(/59\.00/).waitFor();
   assert.equal(await groceries.locator('.chart-swatch').count(),1);
   await groceries.getByRole('button',{name:'View entries'}).click();
+  const reportDrawer=page.getByRole('dialog',{name:/Spending by category.*Groceries/});
+  await reportDrawer.getByText('Desktop parity expense',{exact:true}).waitFor();
+  await reportDrawer.getByRole('button',{name:'Open in Activity'}).click();
   await page.getByText(/Spending by category.*Groceries.*59\.00 in the selected result/).waitFor();
   await page.getByText('Desktop parity expense',{exact:true}).waitFor();
   await page.getByRole('button',{name:'Back to report'}).click();
@@ -124,7 +127,7 @@ try {
   assert.equal(await page.getByLabel('Description').inputValue(),'Desktop parity expense');
   await page.getByRole('button',{name:'Close',exact:true}).click();
   await page.getByRole('button',{name:'Open Reports',exact:true}).click();
-  await page.getByRole('button',{name:'New report',exact:true}).click();
+  await page.getByRole('button',{name:'Report Builder',exact:true}).click();
   await page.getByLabel('Report name').fill('Monthly activity pivot');
   await page.getByLabel('Chart or table').selectOption('pivot');
   await page.getByRole('dialog').locator('select[name=column]').selectOption('month');
@@ -136,6 +139,7 @@ try {
   await food.getByText(/3\.00/).first().waitFor();
   await food.getByRole('button',{name:'View entries'}).click();
   await page.getByText('Cafe receipt',{exact:true}).waitFor();
+  await page.getByRole('dialog').getByRole('button',{name:'Close',exact:true}).click();
   await page.getByRole('button',{name:'Plan',exact:true}).click();
   await page.getByRole('button',{name:'Planning workspace'}).click();
   await page.getByRole('button',{name:'Add asset'}).click();

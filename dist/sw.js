@@ -1,5 +1,5 @@
-const version = 'mizan-shell-v11';
-const shell = ['./', './index.html', './app.js', './model.js', './backup.js', './workspace.js', './v1-storage.js', './engine/mizan_core.js', './engine/mizan_core_bg.wasm', './style.css', './manifest.webmanifest', './icon-192.png', './icon-512.png', './fonts/source-sans-3.woff2', './fonts/source-sans-3-latin-ext.woff2'];
+const version = 'mizan-shell-v12';
+const shell = ['./', './index.html', './app.js', './app-lock.js', './app-lock.svg', './model.js', './backup.js', './workspace.js', './v1-storage.js', './engine/mizan_core.js', './engine/mizan_core_bg.wasm', './style.css', './manifest.webmanifest', './icon-192.png', './icon-512.png', './fonts/source-sans-3.woff2', './fonts/source-sans-3-latin-ext.woff2'];
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(version).then(cache => cache.addAll(shell.map(path => new Request(new URL(path,self.registration.scope),{cache:'reload'})))).then(() => self.skipWaiting()));
 });

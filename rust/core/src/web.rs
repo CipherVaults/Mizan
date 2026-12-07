@@ -15,6 +15,17 @@ fn json<T: Serialize>(result: Result<T>) -> std::result::Result<String, JsValue>
 pub fn calculate(ledger_json: &str, query_json: &str) -> std::result::Result<String, JsValue> {
     json(run(ledger_json, query_json))
 }
+
+#[wasm_bindgen]
+pub fn statement_workbook(
+    bytes: &[u8],
+    sheet: Option<String>,
+) -> std::result::Result<String, JsValue> {
+    match sheet {
+        Some(sheet) => statement_sheet_csv(bytes, &sheet).map_err(|e| JsValue::from_str(&e)),
+        None => json(statement_sheets(bytes)),
+    }
+}
 fn run(ledger_json: &str, query_json: &str) -> Result<Value> {
     let ledger = Ledger::from_json(ledger_json)?;
     let q: Value = parse(query_json)?;
@@ -67,6 +78,21 @@ fn run(ledger_json: &str, query_json: &str) -> Result<Value> {
             date("date")?,
             ledger.scenarios.iter().find(|s| s.id == text("scenario")),
         )),
+        "compare-scenarios" => serde_json::to_value(compare_scenarios(&ledger, date("date")?)),
+        "seek-savings" => serde_json::to_value(savings_goal_seek(
+            parse_amount(text("target"))?,
+            parse_amount(text("saved"))?,
+            date("first")?,
+            date("deadline")?,
+        )?),
+        "import-profile" => {
+            let profile = ledger
+                .import_profiles
+                .iter()
+                .find(|p| p.id == text("id"))
+                .ok_or("This import profile is unavailable.")?;
+            serde_json::to_value(profile.mapping(&statement_headers(text("statement"))?)?)
+        }
         "net-worth" => serde_json::to_value(net_worth(&ledger, date("date")?)),
         "statement-ids" => {
             serde_json::to_value(statement_ids(&ledger, text("account"), date("date")?))

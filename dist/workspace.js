@@ -1,7 +1,9 @@
 import {addDays, cycleKey, minor, moveMonth, today, uid} from './model.js';
 import {decryptBackup, isEncryptedBackup, readBackup} from './backup.js';
 
-const measures = ['income','spending','cash flow','budget variance','balance','debt','net worth'];
+const measures = ['income','spending','cash flow','budget','budget actual','budget variance','balance','debt','net worth'];
+const operands = ['income','spending','cash flow','budget','budget actual'];
+const calculations = ['difference','sum','percentage','trailing 3 months'];
 const groups = ['none','month','day','category','account','project','type'];
 const charts = ['metric','line','bar','stacked bar','donut','table','pivot'];
 const groupNames = {none:'Result',month:'Month',day:'Date',category:'Category',account:'Account',project:'Project',type:'Entry type'};
@@ -10,19 +12,22 @@ const chartColors = ['#367a66','#c88f5b','#6b8cac','#a3789b','#899763','#147577'
 const builtins = {
   'Cash flow': [{title:'Net cash flow',chart:'line',measure:'cash flow',group:'day'},{title:'Spending by category',chart:'donut',measure:'spending',group:'category'},{title:'Income by source',chart:'bar',measure:'income',group:'category'}],
   'Spending': [{title:'Spending by category',chart:'donut',measure:'spending',group:'category'}],
+  'Budget vs Actual': [['Budget','budget'],['Actual spending','budget actual'],['Budget remaining','budget variance']]
+    .map(([title,measure])=>({title,chart:'pivot',measure,group:'category',column:'month',width:2})),
   'Budgets': [{title:'Budget remaining',chart:'bar',measure:'budget variance',group:'category'}],
   'Net worth & debt': [{title:'Net worth',chart:'line',measure:'net worth',group:'month'},{title:'Debt by account',chart:'table',measure:'debt',group:'account'}],
 };
 export const emptyExtras = ledger => ({
-  assets:[],debtPlans:[],rules:[],reconciliations:[],scenarios:[],reports:[],monthCloses:[],tombstones:{},...ledger,
+  assets:[],debtPlans:[],rules:[],reconciliations:[],scenarios:[],reports:[],measures:[],importProfiles:[],monthCloses:[],tombstones:{},...ledger,
 });
 
 export function workspace(ui) {
   const { e, button, panel, heading, label, select, textInput, dateInput, textArea, showDialog, empty,
-    get, calc, update, render, download, money, notify, put, drop, dialog, drill, snapshot, replace, personal, copyLink, icon } = ui;
+    get, calc, update, render, download, money, notify, put, drop, dialog, drill, snapshot, replace, personal, copyLink, icon, workbook } = ui;
   let active = 'Cash flow';
   let filter = {};
   let scenarioId = '';
+  let spendingMode = 'donut';
   let point;
   const defaults = () => ({from:`${cycleKey(today(),get().settings.startDay)}-${String(get().settings.startDay).padStart(2,'0')}`,through:today(),account:'',category:'',project:''});
   const currentFilter = () => {
@@ -62,11 +67,13 @@ export function workspace(ui) {
   }
   const commandIcons = {'v1-add-report':'plus','v1-add-tile':'plus','v1-edit-tile':'edit','v1-save-view':'bookmark','v1-report-csv':'download','v1-drill':'activity','v1-link':'link','v1-clear':'close','v1-clear-point':'close','v1-point':'filter','v1-statement':'upload','v1-merge':'merge','v1-rule':'plus','v1-month-pdf':'download','v1-month-xlsx':'download'};
   const act = (label,command,id,attrs='',style='secondary') => button(label,command,style,commandIcons[command],`${id === undefined ? '' : `data-id="${e(id)}"`} ${attrs}`);
+  const cellAmount = cell => cell.percentage && !get().settings.hide ? `${(cell.amount/100).toFixed(2)}%` : money(cell.amount);
   const amountCell = amount => `<span class="sign">${e(money(amount))}</span>`;
   const list = (rows, caption = 'Nothing recorded yet.') => rows.join('') || empty(caption);
   const line = (title, value = '', actions = '') => `<div class="summary-row"><span>${e(title)}</span><span>${value} ${actions}</span></div>`;
   const saveForm = (title,body,apply,submit='Save') => showDialog(title,body,async data => {await apply(data);dialog.close();},{submit});
-  const tilesFor = () => report()?.tiles ?? builtins[active] ?? builtins['Cash flow'];
+  const tilesFor = () => report()?.tiles ?? (active === 'Spending' ? builtins.Spending.map(tile=>({...tile,chart:spendingMode})) : builtins[active]) ?? builtins['Cash flow'];
+  const calculationFor = tile => get().measures.find(measure=>'custom:'+measure.id===tile.measure);
   const baseQuery = () => ({...currentFilter(),point:undefined});
   const rowsFor = (tile,tileId) => calc({op:'report',measure:tile.measure,group:tile.group,column:tile.column || '',filter:point?.source === tileId ? baseQuery() : currentFilter(),date:today()});
   const selectable = tile => ['income','spending','cash flow'].includes(tile.measure) && (tile.group !== 'none' || !!tile.column && tile.column !== 'none');
@@ -88,6 +95,8 @@ export function workspace(ui) {
   const cellLabel = (tile,cell) => [groupLabel(tile.group,cell.row),...(hasColumns(tile)?[groupLabel(tile.column,cell.column)]:[])].join(' · ');
   function cellsTable(cells,tile,tileId,pivot,colors) {
     const columns = [...new Set(cells.map(row=>row.column))];
+    const percentage=cells.some(cell=>cell.percentage);
+    const display=cell=>`<span class="sign">${e(cellAmount(cell))}</span>`;
     const rowHeading=groupNames[tile.group];
     const columnHeading=groupNames[tile.column];
     const rowLabel=key=>e(groupLabel(tile.group,key));
@@ -96,15 +105,15 @@ export function workspace(ui) {
       const rows=[...new Set(cells.map(cell=>cell.row))];
       const values = new Map(cells.map((cell,index)=>[JSON.stringify([cell.row,cell.column]),{...cell,index}]));
       const total = entries => entries.reduce((sum,entry)=>sum + (entry?.amount ?? 0),0);
-      return `<div class="report-scroll"><table class="report-table"><caption>${e(get().settings.currency)} amounts by ${e(rowHeading.toLowerCase())} and ${e(columnHeading.toLowerCase())}</caption><thead><tr><th scope="col">${e(rowHeading)}</th>${columns.map(c=>`<th scope="col">${swatch(colors?.get(c))}${columnLabel(c)}</th>`).join('')}<th scope="col">Total</th></tr></thead>
-        <tbody>${rows.map(row=>`<tr><th scope="row">${rowLabel(row)}</th>${columns.map(col=>{const cell=values.get(JSON.stringify([row,col]));return `<td>${cell ? amountCell(cell.amount)+selectButton(cell,tile,tileId,cell.index)+drillButton(cell,tileId,cell.index) : '—'}</td>`;}).join('')}<td>${amountCell(total(cells.filter(c=>c.row===row)))}</td></tr>`).join('')}
-        <tr><th>Total</th>${columns.map(col=>`<td>${amountCell(total(cells.filter(c=>c.column===col)))}</td>`).join('')}<td>${amountCell(total(cells))}</td></tr></tbody></table></div>`;
+      return `<div class="report-scroll"><table class="report-table"><caption>${e(percentage?'Percentages':get().settings.currency+' amounts')} by ${e(rowHeading.toLowerCase())} and ${e(columnHeading.toLowerCase())}</caption><thead><tr><th scope="col">${e(rowHeading)}</th>${columns.map(c=>`<th scope="col">${swatch(colors?.get(c))}${columnLabel(c)}</th>`).join('')}<th scope="col">Total</th></tr></thead>
+        <tbody>${rows.map(row=>`<tr><th scope="row">${rowLabel(row)}</th>${columns.map(col=>{const cell=values.get(JSON.stringify([row,col]));return `<td>${cell ? display(cell)+selectButton(cell,tile,tileId,cell.index)+drillButton(cell,tileId,cell.index) : '—'}</td>`;}).join('')}<td>${percentage?'—':amountCell(total(cells.filter(c=>c.row===row)))}</td></tr>`).join('')}
+        ${percentage?'':`<tr><th>Total</th>${columns.map(col=>`<td>${amountCell(total(cells.filter(c=>c.column===col)))}</td>`).join('')}<td>${amountCell(total(cells))}</td></tr>`}</tbody></table></div>`;
     }
-    return `<div class="report-scroll"><table class="report-table"><thead><tr><th scope="col">${rowHeading}</th>${hasColumns(tile)?`<th scope="col">${columnHeading}</th>`:''}<th scope="col">Amount (${e(get().settings.currency)})</th><th scope="col">Actions</th></tr></thead><tbody>${cells.map((cell,index)=>`<tr><th scope="row">${swatch(colors?.[index])}${rowLabel(cell.row)}</th>${hasColumns(tile)?`<td>${columnLabel(cell.column)}</td>`:''}<td>${amountCell(cell.amount)}</td><td>${selectButton(cell,tile,tileId,index)}${drillButton(cell,tileId,index)}</td></tr>`).join('')}</tbody></table></div>`;
+    return `<div class="report-scroll"><table class="report-table"><thead><tr><th scope="col">${rowHeading}</th>${hasColumns(tile)?`<th scope="col">${columnHeading}</th>`:''}<th scope="col">${percentage?'Percentage':`Amount (${e(get().settings.currency)})`}</th><th scope="col">Actions</th></tr></thead><tbody>${cells.map((cell,index)=>`<tr><th scope="row">${swatch(colors?.[index])}${rowLabel(cell.row)}</th>${hasColumns(tile)?`<td>${columnLabel(cell.column)}</td>`:''}<td>${display(cell)}</td><td>${selectButton(cell,tile,tileId,index)}${drillButton(cell,tileId,index)}</td></tr>`).join('')}</tbody></table></div>`;
   }
   function chart(cells, tile, tileId) {
     if (!cells.length) return empty('No records match this view.');
-    if (get().settings.hide || ['table','pivot'].includes(tile.chart)) return cellsTable(cells,tile,tileId,tile.chart==='pivot');
+    if (cells.some(cell=>cell.percentage) || get().settings.hide || ['table','pivot'].includes(tile.chart)) return cellsTable(cells,tile,tileId,tile.chart==='pivot');
     const max = cells.reduce((largest,{amount})=>Math.max(largest,Math.abs(amount)),1);
     if (tile.chart === 'metric') {
       return `<p class="report-metric">${amountCell(cells.reduce((sum,cell)=>sum+cell.amount,0))}</p>`+
@@ -147,17 +156,18 @@ export function workspace(ui) {
     const tabs = Object.keys(builtins).map(key=>tab(key,key)).join('');
     const custom = get().reports.map(r=>tab(r.id,r.name)).join('');
     const dimensions = [['account','Account',accounts()],['category','Category',names(get().categories)],['project','Project',names(get().projects)],['kind','Type',[['expense','Expense'],['income','Income'],['transfer','Transfer'],['refund','Refund']]],['currency','Currency',option([...new Set([get().settings.currency,'EGP','USD'])])]];
+    const dateChip=query.from || query.through ? act(`${query.from || 'Any date'} to ${query.through || 'Any date'} ×`,'v1-clear-dates',undefined,'aria-label="Remove date filter"','ghost') : '';
     const chips = dimensions.flatMap(([key,label,options])=>(query.slicers?.[key] ?? (query[key] ? [query[key]] : [])).map(value=>button(options.find(([id])=>id===value)?.[1] ?? value,'v1-remove-slicer','ghost','close',`data-key="${key}" data-id="${e(value)}" aria-label="${e('Remove '+label+' filter: '+(options.find(([id])=>id===value)?.[1] ?? value))}"`))).join('');
     const controls = `<form class="report-filters" id="v1-filter"><div class="slicer-dates">${date('From',query.from,'from',false)}${date('Through',query.through,'through',false)}${act('Clear all','v1-clear',undefined,'','ghost')}</div><div class="slicer-bar">${dimensions.map(([key,label,options])=>slicer(key,label,options,query)).join('')}<button class="secondary" type="submit">${icon('check',15)}Apply dates</button></div></form>
-      <div class="slicer-chips">${chips}${query.point ? act('Clear chart selection · '+groupLabel(query.point.group,query.point.row)+(query.point.column_group && query.point.column_group!=='none' ? ' · '+groupLabel(query.point.column_group,query.point.column) : ''),'v1-clear-point',undefined,'','ghost') : ''}</div>`;
+      <div class="slicer-chips">${dateChip}${chips}${query.point ? act('Clear chart selection · '+groupLabel(query.point.group,query.point.row)+(query.point.column_group && query.point.column_group!=='none' ? ' · '+groupLabel(query.point.column_group,query.point.column) : ''),'v1-clear-point',undefined,'','ghost') : ''}</div>`;
     const tiles = tilesFor();
     const cards = tiles.map((tile,index)=>{
       try {
         const id=tile.id || String(index);
-        return `<div class="${tile.width===2 || index===0 && tiles.length>1 ? 'report-wide' : ''}">${panel(tile.title,chart(rowsFor(tile,id),tile,id),saved ? act('Edit tile','v1-edit-tile',id,'','ghost') : '',scope[tile.measure] || '')}</div>`;
+        return `<div class="${tile.width===2 || index===0 && tiles.length>1 ? 'report-wide' : ''}">${panel(tile.title,chart(rowsFor(tile,id),tile,id),saved ? act('Edit tile','v1-edit-tile',id,'','ghost') : active==='Spending' ? `<div class="inline-actions">${[['Donut','donut'],['Bars','bar'],['Table','table']].map(([caption,mode])=>act(caption,'v1-spending-mode',mode,`aria-pressed="${spendingMode===mode}"`,'secondary')).join('')}</div>` : '',scope[tile.measure] || (['budget','budget actual'].includes(tile.measure) ? 'Date and category filters' : '') || (calculationFor(tile) ? [calculationFor(tile).operation,calculationFor(tile).left,calculationFor(tile).right].filter(Boolean).join(' · ') : ''))}</div>`;
       } catch(error) {return panel(tile.title,empty(String(error)));}
     }).join('');
-    return heading('Reports',act('New report','v1-add-report',undefined,'','primary'))+`<div class="page-stack"><div class="inline-actions report-tabs">${tabs}${custom}</div>${controls}
+    return heading('Reports',act('Calculated measure','v1-measure',undefined,'','secondary')+act('Report Builder','v1-add-report',undefined,'','primary'))+`<div class="page-stack"><div class="inline-actions report-tabs">${tabs}${custom}</div>${controls}
       <div class="inline-actions">${act('Copy link','v1-link')}${act('Export filtered CSV','v1-report-csv')}${act('Save view','v1-save-view')}${saved ? act('Add tile','v1-add-tile',saved.id) : ''}</div><div class="split-grid report-grid">${cards}</div></div>`;
   }
   function planning() {
@@ -172,21 +182,25 @@ export function workspace(ui) {
     const forecast = `<div class="inline-actions">${picker('scenario','Scenario',[[ '','Baseline' ],...names(ledger.scenarios)],scenarioId)}${act('Add scenario','v1-scenario')}</div>
       ${low ? line('Lowest projected cash balance',amountCell(low.scenario)+` · ${e(low.date)}`) : ''}
       ${points.length && !ledger.settings.hide ? `<svg class="report-line" viewBox="0 0 600 150" role="img" aria-label="Cash balance forecast"><polyline points="${projection('baseline')}" fill="none" stroke="#9eaa9d" stroke-width="2"/>${scenarioName?`<polyline points="${projection('scenario')}" fill="none" stroke="currentColor" stroke-width="3"/>`:''}</svg>` : ''}${forecastValues}`;
+    const scenarios=calc({op:'compare-scenarios',date:today()});
+    const comparison=`<div class="report-scroll"><table class="report-table"><thead><tr>
+      ${['Scenario','Lowest balance','On date','Ending balance','Vs baseline'].map(title=>`<th scope="col">${title}</th>`).join('')}
+      </tr></thead><tbody>${scenarios.map(row=>`<tr><th scope="row">${e(row.name)}</th><td>${amountCell(row.lowest)}</td><td>${e(row.low_date)}</td><td>${amountCell(row.ending)}</td><td>${amountCell(row.change)}</td></tr>`).join('')}</tbody></table></div>`;
     const assets=ledger.assets.map(asset=>line(asset.name,amountCell(asset.valuations.filter(v=>v.date<=today()).sort((a,b)=>b.date.localeCompare(a.date))[0]?.amount ?? 0),act('Revalue','v1-value',asset.id)));
     const debt=ledger.debtPlans.map(plan=>line(plan.name,amountCell(plan.amount),act('Remove','v1-delete',plan.id,'data-section="debtPlans"')));
     const close=ledger.monthCloses.map(snapshot=>line(snapshot.period,amountCell(snapshot.income-snapshot.expense),act('Excel','v1-month-xlsx',snapshot.id)+act('PDF','v1-month-pdf',snapshot.id)));
     const statements=ledger.reconciliations.map(r=>line(`${pickName(r.account)} · ${r.date}`,amountCell(r.balance),act('Reopen','v1-delete',r.id,'data-section="reconciliations"')));
-    return heading('Planning workspace')+`<div class="page-stack">${panel('90-day cash forecast',forecast)}<div class="split-grid">${panel('Assets',list(assets),act('Add asset','v1-asset'))}${panel('Debt plans',list(debt),act('Add plan','v1-debt'))}
+    return heading('Planning workspace')+`<div class="page-stack">${panel('90-day cash forecast',forecast)}${panel('Compare scenarios',comparison,act('Savings goal seek','v1-seek'))}<div class="split-grid">${panel('Assets',list(assets),act('Add asset','v1-asset'))}${panel('Debt plans',list(debt),act('Add plan','v1-debt'))}
       ${panel('Statements',list(statements),act('Reconcile','v1-reconcile'))}${panel('Month close',list(close),act('Close month','v1-month'))}</div></div>`;
   }
   function editTile(report, previous) {
     const title=previous?.title ?? '';
     const body=field('name',report ? 'Tile name' : 'Report name',title)
-      +`<div class="form-grid">${picker('chart','Chart or table',option(charts),previous?.chart ?? 'bar')}${picker('measure','Measure',option(measures),previous?.measure ?? 'spending')}${picker('group','Rows',option(groups),previous?.group ?? 'category')}${picker('column','Columns',option(groups),previous?.column ?? 'none')}${picker('width','Width',[['1','Half'],['2','Full']],String(previous?.width ?? 1))}</div>`;
+      +`<div class="form-grid">${picker('chart','Chart or table',option(charts),previous?.chart ?? 'bar')}${picker('measure','Measure',[...option(measures),...get().measures.map(m=>['custom:'+m.id,m.name])],previous?.measure ?? 'spending')}${picker('group','Rows',option(groups),previous?.group ?? 'category')}${picker('column','Columns',option(groups),previous?.column ?? 'none')}${picker('width','Width',[['1','Half'],['2','Full']],String(previous?.width ?? 1))}</div>`;
     const actions=previous ? act('Move up','v1-move-tile',previous.id,'data-step="-1"')+act('Move down','v1-move-tile',previous.id,'data-step="1"')+act('Remove tile','v1-remove-tile',previous.id) : '';
     showDialog(report ? 'Report tile' : 'New report',body,async data=>{
       const tile = {id:previous?.id ?? uid(),title:name(data.get('name')),chart:data.get('chart'),measure:data.get('measure'),group:data.get('group'),column:data.get('column'),width:Number(data.get('width'))};
-      rowsFor(tile,currentFilter());
+      rowsFor(tile,tile.id);
       if (report) await update(next=>put(next.reports.find(r=>r.id===report.id).tiles,tile),'Tile saved.');
       else {
         const id=uid();
@@ -260,33 +274,80 @@ export function workspace(ui) {
       await update(next=>next.monthCloses.push({id:uid(),period,date,income,expense,net_worth,notes,accounts}),'Month-close snapshot saved.');
     });
   }
+  function createMeasure() {
+    saveForm('Calculated measure', field('name','Name')+picker('operation','Calculation',option(calculations))
+      +picker('left','First measure',option(operands),'budget')
+      +picker('right','Second measure (for sum, difference, or percentage)',option(operands),'budget actual'),async data=>{
+        await update(next=>next.measures.push({
+          id:uid(),name:name(data.get('name')),operation:data.get('operation'),left:data.get('left'),right:data.get('right')
+        }),'Measure saved. Select it in Report Builder.');
+      });
+  }
+  function seekSavings() {
+    showDialog('Savings goal seek',amount('target','Target amount')+amount('saved','Already saved','0.00')
+      +date('First payment',today(),'first')+date('Deadline',addDays(today(),90),'deadline')
+      +'<p class="muted">Uses equal monthly payments with no interest.</p>', data=>{
+        const result=calc({op:'seek-savings',target:data.get('target'),saved:data.get('saved'),first:data.get('first'),deadline:data.get('deadline')});
+        showDialog('Monthly savings required',line('Monthly contribution',amountCell(result.monthly))
+          +line('Remaining target',amountCell(result.remaining))+line('Payments',e(result.payments))+line('Last payment',e(result.last)),null);
+      },{submit:'Calculate'});
+  }
   function readStatement() {
-    showDialog('Import statement',picker('account','Account',accounts())+label('CSV statement',textInput('statement','','type="file" accept=".csv,text/csv" required')),async data=>{
+    showDialog('Import statement',picker('account','Account',accounts())
+      +label('CSV or Excel statement',textInput('statement','','type="file" accept=".csv,.xlsx" required')),async data=>{
       const file=data.get('statement');
-      if (!file.size || file.size>8*1024*1024) throw new Error('Choose a CSV statement up to 8 MiB.');
-      const statement=await file.text();
+      if (!file.size || file.size>8*1024*1024) throw new Error('Choose a statement up to 8 MiB.');
       const account=data.get('account');
-      const choices=calc({op:'csv-headers',statement}).map((header,i)=>[String(i),header]);
-      showDialog('Map columns',picker('date','Date column',choices)+picker('description','Description column',choices)+picker('amount','Signed amount column',choices)+`<label class="check"><input type="checkbox" name="day_first"> Day before month</label><label class="check"><input type="checkbox" name="invert"> Reverse statement signs</label>`,async map=>{
-        const mapping={date:Number(map.get('date')),description:Number(map.get('description')),amount:Number(map.get('amount')),day_first:map.has('day_first'),invert:map.has('invert')};
+      if (!/\.xlsx$/i.test(file.name)) {
+        mapStatement(account,await file.text());
+        return;
+      }
+      const bytes=new Uint8Array(await file.arrayBuffer());
+      const sheets=JSON.parse(workbook(bytes));
+      showDialog('Choose worksheet',picker('sheet','Worksheet',option(sheets)),map=>{
+        mapStatement(account,workbook(bytes,map.get('sheet')));
+      },{submit:'Map columns'});
+    },{submit:'Continue'});
+  }
+  function mapStatement(account,statement) {
+    const headers=calc({op:'csv-headers',statement});
+    const choices=headers.map((header,i)=>[String(i),header]);
+    const profiles=[['','Map columns manually'],...names(get().importProfiles)];
+    showDialog('Map columns',picker('profile','Import profile',profiles)
+      +picker('date','Date column',choices)+picker('description','Description column',choices,'1')
+      +picker('amount','Signed amount column',choices,'2')
+      +field('profileName','Save this mapping as (optional)','','maxlength="100"')
+      +'<label class="check"><input type="checkbox" name="day_first"> Day before month (manual mapping)</label><label class="check"><input type="checkbox" name="invert"> Reverse statement signs (manual mapping)</label>',map=>{
+        const mapping=map.get('profile')?calc({op:'import-profile',id:map.get('profile'),statement}):
+          {date:Number(map.get('date')),description:Number(map.get('description')),amount:Number(map.get('amount')),day_first:map.has('day_first'),invert:map.has('invert')};
+        const profileName=map.get('profileName').trim();
+        const profile=profileName?{id:uid(),name:profileName,date:headers[mapping.date].trim(),
+          description:headers[mapping.description].trim(),amount:headers[mapping.amount].trim(),day_first:mapping.day_first,invert:mapping.invert}:undefined;
+        if (profile && [profile.date,profile.description,profile.amount].some(header=>headers.filter(h=>h.trim()===header).length!==1)) {
+          throw new Error('A reusable profile needs unique column names.');
+        }
         const rows=calc({op:'csv-preview',account,statement,mapping});
-        const existing = new Set(get().categories.filter(c=>!c.archived).map(c=>c.id));
+        const active=get().categories.filter(c=>!c.archived);
         const preview=rows.map(r=>{
-          const locked=r.matches.length || r.repeated_in_file;
-          return `<div class="statement-row"><label class="check"><input type="checkbox" name="include" value="${r.row}" ${locked ? '' : 'checked'}> ${e(r.date)} · ${e(r.name)} · ${e(money(r.amount))}</label>
-            ${locked ? '<p class="small muted">Possible match. Review before including.</p>' : ''}${picker('category-'+r.row,'Category',categories(),existing.has(r.suggestion) ? r.suggestion : categories()[0]?.[0])}</div>`;
+          const choices=active.filter(c=>c.type===(r.amount<0?'expense':'income'));
+          const matched=get().transactions.filter(entry=>r.matches.includes(entry.id));
+          const note=matched.length ? `<p class="small muted">${e(matched.some(entry=>entry.type==='transfer')?'Already recorded as a transfer.':'Possible duplicate. Review before including.')}</p>`
+            : r.repeated_in_file ? '<p class="small muted">Repeated in this statement.</p>' : '';
+          return `<div class="statement-row"><label class="check"><input type="checkbox" name="include" value="${r.row}" ${note?'':'checked'}> ${e(r.date)} · ${e(r.name)} · ${e(money(r.amount))}</label>
+            ${note}${picker('category-'+r.row,'Category',names(choices),choices.some(c=>c.id===r.suggestion)?r.suggestion:choices[0]?.id)}</div>`;
         }).join('');
         saveForm('Review statement',preview || empty('No eligible rows.'),async checked=>{
           const ids=new Set(checked.getAll('include').map(Number));
           if (!ids.size) throw new Error('Choose rows to import.');
           await update(next=>{
+            if (profile) next.importProfiles.push(profile);
             for (const row of rows.filter(r=>ids.has(r.row))) {
-              next.transactions.push({id:uid(),name:row.name,type:row.amount<0?'expense':'income',amount:Math.abs(row.amount),account,category:checked.get('category-'+row.row),date:row.date,note:'',project:'',created:Date.now()});
+              next.transactions.push({id:uid(),name:row.name,type:row.amount<0?'expense':'income',amount:Math.abs(row.amount),
+                account,category:checked.get('category-'+row.row),date:row.date,note:'',project:'',created:Date.now()});
             }
           },`${ids.size} statement rows imported.`);
         },'Import selected');
       },{submit:'Preview statement'});
-    },{submit:'Map columns'});
   }
   function fileMerge() {
     if (!personal()) throw new Error('Open your personal ledger before merging a backup.');
@@ -337,6 +398,10 @@ export function workspace(ui) {
   const commands = {
     'v1-report': t=>{setView({report:t.dataset.id,filter:get().reports.find(r=>r.id===t.dataset.id)?.filter});render();},
     'v1-add-report': ()=>editTile(),
+    'v1-measure': createMeasure,
+    'v1-seek': seekSavings,
+    'v1-spending-mode': t=>{spendingMode=t.dataset.id;render();},
+    'v1-clear-dates': ()=>{filter={...filter,from:'',through:''};render();},
     'v1-add-tile': ()=>editTile(report()),
     'v1-edit-tile': t=>editTile(report(),report()?.tiles.find(tile=>tile.id===t.dataset.id)),
     'v1-save-view': ()=>saveForm('Save a filtered view',field('name','View name'),async data=>update(next=>next.reports.push({id:uid(),name:name(data.get('name')),tiles:tilesFor().map(tile=>({...tile,id:uid()})),filter:currentFilter()}),'View saved.')),
@@ -374,7 +439,7 @@ export function workspace(ui) {
     },
     'v1-drill': t=>{
       const {tile,cell}=picked(t);
-      if (cell?.ids.length) drill({ids:cell.ids,amount:cell.amount,title:tile.title+' · '+cellLabel(tile,cell)},state());
+      if (cell?.ids.length) drill({ids:cell.ids,amount:cell.amount,percentage:cell.percentage,title:tile.title+' · '+cellLabel(tile,cell)},state());
     },
     'v1-report-csv': ()=>download('mizan-filtered.csv','text/csv;charset=utf-8',calc({op:'csv-export',filter:currentFilter()})),
     'v1-asset': ()=>editAsset(),
