@@ -1,4 +1,10 @@
-use crate::*;
+use crate::choices;
+use crate::{activity_amount, design, label_for, today, App, Choice, Form, Message};
+use iced::widget::{column, container, row, text, text_input};
+use iced::{Alignment, Element, Length};
+use mizan_core::{
+    compare_scenarios, decimal, fail, measure_is_percentage, Cell, Ledger, Result, MEASURES,
+};
 
 impl App {
     pub(super) fn report_entries_drawer<'a>(

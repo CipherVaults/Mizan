@@ -45,7 +45,7 @@ try {
   await page.getByLabel('Amount',{exact:true}).fill('42');
   await page.getByLabel('Description').fill('Desktop parity expense');
   await page.getByRole('button',{name:'Save entry'}).click();
-  await page.getByText('Desktop parity expense',{exact:true}).waitFor();
+  await page.locator('#main').getByText('Desktop parity expense',{exact:true}).waitFor();
   assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('mizan-ledger-v1')).transactions.length),1);
   await page.getByRole('button',{name:'Settings',exact:true}).click();
   await page.getByText('Published by CipherVaults. Credits to Mohamed Sayed.').waitFor();
@@ -180,7 +180,23 @@ try {
   await editor.waitFor({state:'hidden'});
   await page.getByRole('navigation').getByRole('button',{name:'Activity',exact:true}).click();
   await page.getByText('Offline USD entry',{exact:true}).waitFor();
-  console.log(`Passed ${process.env.MIZAN_TEST_BROWSER || 'chromium'} migration, statement review, slicers, drill-through, local links, planning, offline USD entry, and automatic updates.`);
+  await page.getByRole('button',{name:'Settings',exact:true}).click();
+  await page.getByRole('button',{name:'Set password',exact:true}).click();
+  const lockSetup=page.getByRole('dialog',{name:'Set a password'});
+  await lockSetup.getByLabel('Password',{exact:true}).fill('Smoke test lock password');
+  await lockSetup.getByLabel('Confirm password').fill('Smoke test lock password');
+  await lockSetup.getByRole('button',{name:'Save password'}).click();
+  await page.getByRole('button',{name:'Lock now',exact:true}).click();
+  await page.getByRole('heading',{name:'Mizan is locked'}).waitFor();
+  await page.getByLabel('Password',{exact:true}).fill('Wrong password');
+  await page.getByRole('button',{name:'Unlock',exact:true}).click();
+  await page.getByText('Incorrect password. Try again.').waitFor();
+  await page.reload();
+  await page.getByRole('heading',{name:'Mizan is locked'}).waitFor();
+  await page.getByLabel('Password',{exact:true}).fill('Smoke test lock password');
+  await page.getByRole('button',{name:'Unlock',exact:true}).click();
+  await page.getByRole('heading',{name:'Settings',exact:true}).waitFor();
+  console.log(`Passed ${process.env.MIZAN_TEST_BROWSER || 'chromium'} migration, statement review, slicers, drill-through, local links, planning, offline USD entry, automatic updates, and App lock.`);
 } finally {
   await browser.close();
   server.closeAllConnections();

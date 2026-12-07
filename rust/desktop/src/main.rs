@@ -3882,13 +3882,14 @@ impl App {
                         ),
                     ))
                     .push(if form.get("profile").is_empty() {
-                        row![
-                            picker("date column", "Date column", headers.clone()),
-                            picker("description column", "Description column", headers.clone()),
-                            picker("amount column", "Amount column", headers)
-                        ]
-                        .spacing(12)
-                        .into()
+                        Element::<Message>::from(
+                            row![
+                                picker("date column", "Date column", headers.clone()),
+                                picker("description column", "Description column", headers.clone()),
+                                picker("amount column", "Amount column", headers)
+                            ]
+                            .spacing(12),
+                        )
                     } else {
                         text("The saved profile maps columns by header name.")
                             .size(14)
@@ -3908,7 +3909,7 @@ impl App {
                     )
             }
             "Import statement" => {
-                if let Some(Pending::Statement(rows, selected, profile)) = &self.pending {
+                if let Some(Pending::Statement(rows, selected, _)) = &self.pending {
                     for entry in rows {
                         let index = entry.row;
                         let duplicate = !entry.matches.is_empty() || entry.repeated_in_file;

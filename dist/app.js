@@ -1531,6 +1531,7 @@ dialog.addEventListener('close', () => {
   if (dialog.open) return;
   modalSubmit = undefined;
   reportDrawer=undefined;
+  dialog.innerHTML='';
   syncPersonalLedger();
   reloadWhenReady();
 });
