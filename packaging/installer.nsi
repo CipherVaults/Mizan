@@ -1,14 +1,20 @@
 Unicode True
 Name "Mizan"
 BrandingText "CipherVaults"
-!define MIZAN_VERSION "1.1.0"
+!define MIZAN_VERSION "1.2.0"
 VIProductVersion "${MIZAN_VERSION}.0"
 VIAddVersionKey /LANG=1033 "ProductName" "Mizan"
 VIAddVersionKey /LANG=1033 "CompanyName" "CipherVaults"
 VIAddVersionKey /LANG=1033 "FileDescription" "Mizan Setup"
 VIAddVersionKey /LANG=1033 "FileVersion" "${MIZAN_VERSION}"
 VIAddVersionKey /LANG=1033 "LegalCopyright" "Mohamed Sayed"
-OutFile "Mizan-Setup.exe"
+!ifndef MIZAN_SETUP
+!define MIZAN_SETUP "Mizan-Setup.exe"
+!endif
+!ifndef MIZAN_EXE
+!define MIZAN_EXE "..\target\release\mizan.exe"
+!endif
+OutFile "${MIZAN_SETUP}"
 InstallDir "$LOCALAPPDATA\Programs\Mizan"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
@@ -25,7 +31,7 @@ SetCompressor /SOLID lzma
 Section "Mizan"
   SetShellVarContext current
   SetOutPath "$INSTDIR"
-  File "..\target\release\mizan.exe"
+  File /oname=mizan.exe "${MIZAN_EXE}"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateShortCut "$SMPROGRAMS\Mizan.lnk" "$INSTDIR\mizan.exe" "" "$INSTDIR\mizan.exe" 0
   CreateShortCut "$DESKTOP\Mizan.lnk" "$INSTDIR\mizan.exe" "" "$INSTDIR\mizan.exe" 0

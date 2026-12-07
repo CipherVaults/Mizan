@@ -1,107 +1,59 @@
 # Mizan
 
-**[Open the web app](https://abysswatcher2.github.io/Mizan/)** · **[Windows downloads](https://github.com/AbyssWatcher2/Mizan/releases)**
+[Download Mizan for Windows](https://github.com/CipherVaults/Mizan/releases/latest)
 
-Mizan is a local-first personal finance app. Log expenses and income by hand, track your account balances, and see how your budget and net worth change over time.
+Mizan is a local-first personal finance app for 64-bit Windows. Track accounts and spending, review budgets, build reports, and plan ahead from your own ledger.
 
-## Windows, iPhone, and Android
+## Install and get started
 
-Mizan’s native desktop app uses Rust, Iced, and SQLite. The PWA uses the same financial engine through WebAssembly and saves your ledger in IndexedDB. Both apps run locally and support the same encrypted ledger backups.
+1. Run **Mizan-Setup.exe**. Setup adds desktop and Start menu shortcuts for the current user.
+2. Explore the sample ledger, then choose **Open my ledger** to start your own.
+3. Select **New entry** to log income, expenses, or transfers.
+4. Open **Settings → Data and backups** to save an encrypted copy of your ledger.
 
-The Windows app uses the web app’s Source Sans 3 typography, light and dark palettes, and dashboard layout. The sample ledger is available on both platforms.
+Press **Ctrl+F** to search the Activity table in place or find an entry from another screen. Activity offers **Undo** after editing or deleting an entry. Windows stores your ledger in `%LOCALAPPDATA%\Mizan` so it stays available when the app is upgraded. **Settings → Check for updates** opens the official releases page.
 
-- Install **Mizan-Setup.exe** from GitHub Releases on 64-bit Windows. The v1.1.0 installer adds a **Mizan** desktop shortcut and a Start menu shortcut for the current user. Windows stores the ledger in `%LOCALAPPDATA%\Mizan`, where it remains available after an installer upgrade. In Settings, **Check for updates** opens the official releases page. [GitHub Releases](https://github.com/AbyssWatcher2/Mizan/releases)
-- Open **Mizan on GitHub Pages** in a browser or install it from your phone’s home-screen menu. Existing browser ledgers migrate into IndexedDB. Mizan keeps the previous browser copy for recovery. [GitHub Pages](https://abysswatcher2.github.io/Mizan/)
-- Use **Restore backup** to replace a ledger, or **Merge backup** to review additions and choose which version to keep when records conflict.
+## Accounts and entries
 
-## Get started
+- **Activity** supports split purchases, linked refunds, notes, projects, favorites, and CSV export.
+- **Accounts** tracks cash, checking, savings, credit cards, and loans. Transfers and credit card payments move money between accounts, and card purchases are counted as expenses when recorded.
+- **Plan** tracks bills, subscriptions, expected paychecks, budgets, and savings goals. Confirm a recurring item when the money moves. A savings contribution earmarks money. Record a transfer separately if you move it between accounts.
+- **Settings → Categories** lets you add, rename, reorder, or archive the starter categories.
 
-1. Open the app and explore the sample ledger.
-2. Choose **Open my ledger** to start your own, then tap **+** or **New entry** to log a transaction.
-3. Use **Settings → Data & backups** to save a copy of your ledger.
+New ledgers use **EGP**. Choose **EGP** or **USD** per entry. A foreign-currency entry keeps its original amount and uses the exchange rate you enter for balances and reports.
 
-The v1.1.0 interface uses labeled icons for common actions. In **New entry**, open **More details** for notes, projects, and favorites.
+## Report Builder
 
-![Native Mizan desktop app showing net cash flow, spending by category, and account balances](docs/screenshots/native-overview-egp.png)
+Build a report with the chart, measure, rows, and columns you choose. Filter by date, account, category, project, entry type, or original currency. **Budget vs Actual** includes monthly category pivots for planned spending, actual spending, and the difference. In **Spending**, choose donut, bars, or table with your current filters in place.
 
-## What you can track
+- A **Calculated measure** can be a sum, difference, percentage, or trailing three months. Saved measures are available when editing report tiles. Percentages appear when their denominator is nonzero.
+- **View entries** opens the transactions behind a number. **Open in Activity** continues with those transactions selected.
+- **Copy link** saves a local report or entry link. Paste it into **Settings → Open link** on the same Windows installation. The link contains an identifier for the saved view or entry.
+- **Export filtered CSV** exports transactions from the current report selection.
 
-- **Activity.** Log income, expenses, and transfers. Search the ledger, split purchases across categories, link refunds, and save favorite entries.
-- **Accounts.** Start with Cash and Credit card, or add accounts from the Accounts screen. Transfers and credit card payments move balances without adding expenses.
-- **Plan.** Track bills, subscriptions, and expected paychecks. Confirm when money moves. Set budgets and savings goals, and tag entries to trips or projects.
-- **Insights.** Compare periods, see spending by category and income by source, and keep a monthly review note.
+## Statements and planning
 
-## Categories and currencies
-
-Mizan includes 32 starter categories, from Health & pharmacy and Education to Rental income. All active categories appear in the pickers for entries, split expenses, recurring items, and budgets. Add, rename, reorder, or archive categories in **Settings → Categories**.
-
-New ledgers use **EGP**. Choose **EGP** or **USD** when logging an entry. For a USD entry in an EGP ledger, enter the exchange rate to include it in your EGP balances and reports. Activity and CSV export keep both amounts. Existing ledgers retain their currency and amounts.
-
-## Screenshots
-
-<p>
-  <img src="docs/screenshots/mobile-planning-egp.png" width="290" alt="Planning workspace and 90-day cash forecast on a phone">
-  <img src="docs/screenshots/mobile-usd-entry.png" width="290" alt="Dark-mode USD expense entry with the EGP exchange rate and Education category">
-</p>
-
-![Mizan Reports in a browser showing spending by category and filters for dates, account, category, and project](docs/screenshots/desktop-reports-egp.png)
-
-Screenshots show the sample ledger. The USD entry uses an illustrative exchange rate.
-
-## Reports and planning
-
-Use **Reports** to set a date range and select one or more accounts, categories, projects, entry types, and original currencies. Select a chart point or use **Filter** on a table result to filter the other transaction visuals. **View entries** shows the records behind a result and its subtotal. Budget tiles use date and category filters. Balance, debt, and net-worth tiles use dates and accounts. Arrange your tiles, save filtered views, or export the matching transactions as CSV.
-
-Charts show exact amounts alongside their category, account, project, entry type, or date. Donut charts pair each slice color with its label and amount. Pivot and stacked reports label both dimensions, so you can see which group each number belongs to.
-
-Use **Copy link** on a filtered report or **Copy entry link** in an entry. Open the URL in the same browser profile or paste the desktop link into **Open link** on the same Windows installation. The link identifies a view or entry stored in the local ledger and contains no transaction details.
-
-Use **Planning workspace** on the web or **Plan** and **Accounts** on Windows to record asset values and debt payments, reconcile statements, and compare a purchase, late payday, or extra debt payment with the 90-day cash forecast. Saved month-close snapshots export to PDF and Excel. CSV statement import lets you map columns, review possible duplicates, and apply category suggestions from your rules.
-
-## Run locally
-
-Install the pinned Rust toolchain, the WebAssembly target, and the matching Wasm bindings tool. Then build the browser engine and serve the static files with Python 3.
-
-```sh
-rustup target add wasm32-unknown-unknown
-cargo install wasm-bindgen-cli --locked --version 0.2.130
-./scripts/build-web.sh
-python3 -m http.server 4173 --directory dist --bind 127.0.0.1
-```
-
-Open [http://localhost:4173](http://localhost:4173).
-
-## Home-screen installation and offline use
-
-Open the live app online once so it can prepare for offline use. Mizan checks for updates when you open it, return to it, or reconnect to the internet. It reloads automatically when an update is ready and you’ve finished editing. **Settings → App updates → Check for updates** also runs a manual check.
-
-- **iPhone (Safari)** — Tap **Share → Add to Home Screen**.
-- **Android (Chrome)** — From the menu, choose **Install app** or **Add to Home screen**.
+- **Import a statement** from a UTF-8 CSV file or an Excel `.xlsx` worksheet. Map the date, description, and signed amount columns, then review duplicate and transfer matches. Save a profile to reuse the mapping when another statement has the same headers.
+- **Planning workspace** compares saved scenarios with a 90-day baseline forecast, including each scenario’s lowest balance, date, and ending balance.
+- **Savings goal seek** calculates the equal monthly contribution needed for a target based on what you have saved and the time you have left. The calculation assumes no interest.
+- Record assets and debt payments, reconcile statements, or save a month-close snapshot to export as PDF or Excel.
 
 ## Data and backups
 
-Mizan runs without sign-in or bank connections. Ledger data in the browser and Windows database is stored as plaintext on its device. Use **Settings** to save a password-encrypted backup before moving devices, clearing browser data, or uninstalling. Keep the backup password separately. Anyone with an unencrypted backup or CSV can read it.
+**Settings → App lock** lets you set a password for startup and use **Lock now** during a session. The lock protects the app window. The SQLite ledger is plaintext on-device and access follows Windows file permissions.
 
-## How amounts are counted
-
-- Choose **Credit card** in the Account field when recording a card purchase. It increases the amount owed. To record a payment, open **Accounts → Credit card → Pay card** and choose the account the money came from.
-- Refunds reduce spending in the period when they’re received. Refunds on split purchases apply to the original categories in entry order.
-- Recurring items appear as upcoming or overdue until you confirm them. Confirming records one transaction.
-- Savings contributions track earmarked money. Record an account transfer separately when moving it.
+Use a password-encrypted backup to move your ledger to another computer. **Restore backup** replaces the ledger. **Merge backup** lets you review additions and resolve conflicts. Keep the backup password separately. Windows can also restore compatible backups exported from previous Mizan releases.
 
 ## Development
 
-Run these checks from the repository root.
+Install the pinned Rust toolchain and a Windows MSVC build tools installation. Run these commands from the repository root.
 
-```sh
+```powershell
 cargo test --locked --workspace
-npm run build
-npm test
+cargo run --locked -p mizan
 ```
 
-Run the native desktop app with `cargo run --locked -p mizan`. On Windows, build the release binary with `cargo build --release --locked -p mizan` and run NSIS against `packaging/installer.nsi` from the packaging directory.
-
-GitHub Actions builds the Windows installer and verifies installation, retention of a test ledger across an upgrade, and startup of the installed app. The Pages workflow builds the shared WebAssembly engine and tests the PWA in Chromium and WebKit before publishing the static assets. Each deployment uses its commit SHA to version the offline cache.
+Build the release binary with `cargo build --release --locked -p mizan`. Run NSIS with `packaging/installer.nsi` from the packaging directory to build the installer. Windows CI tests installation, shortcut creation, ledger retention on upgrade, and startup of the installed app.
 
 ## Credits
 

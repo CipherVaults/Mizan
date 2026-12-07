@@ -1,4 +1,4 @@
-use mizan_core::{Ledger, Result};
+use mizan_core::{AppLock, Ledger, Result};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use std::path::PathBuf;
 
@@ -28,7 +28,8 @@ impl Store {
         db.execute_batch(
             "PRAGMA journal_mode=WAL;
              CREATE TABLE IF NOT EXISTS ledger (id INTEGER PRIMARY KEY CHECK(id = 1), revision INTEGER NOT NULL, payload TEXT NOT NULL);
-             CREATE TABLE IF NOT EXISTS local_link (token TEXT PRIMARY KEY, personal INTEGER NOT NULL, payload TEXT NOT NULL);",
+             CREATE TABLE IF NOT EXISTS local_link (token TEXT PRIMARY KEY, personal INTEGER NOT NULL, payload TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS app_lock (id INTEGER PRIMARY KEY CHECK(id = 1), verifier TEXT NOT NULL);",
         )
             .map_err(|e|e.to_string())?;
         let existing = db
@@ -90,6 +91,71 @@ impl Store {
             .map_err(|e|e.to_string())?;
         tx.commit().map_err(|e| e.to_string())?;
         self.revision = saved + 1;
+        Ok(())
+    }
+
+    pub fn app_lock(&self) -> Result<Option<AppLock>> {
+        let value: Option<String> = self
+            .db
+            .query_row("SELECT verifier FROM app_lock WHERE id=1", [], |row| {
+                row.get(0)
+            })
+            .optional()
+            .map_err(crate::stringify)?;
+        value
+            .map(|value| serde_json::from_str(&value).map_err(crate::stringify))
+            .transpose()
+    }
+
+    pub fn save_app_lock(&self, current: &str, password: Option<&str>) -> Result<()> {
+        let mut salt = [0; 16];
+        getrandom::fill(&mut salt).map_err(crate::stringify)?;
+        let existing: Option<String> = self
+            .db
+            .query_row("SELECT verifier FROM app_lock WHERE id=1", [], |row| {
+                row.get(0)
+            })
+            .optional()
+            .map_err(crate::stringify)?;
+        if let Some(value) = &existing {
+            let lock: AppLock = serde_json::from_str(value).map_err(crate::stringify)?;
+            if !lock.verifies(current) {
+                return Err("Incorrect current password.".into());
+            }
+        }
+        let changed = if let Some(password) = password {
+            let lock =
+                serde_json::to_string(&AppLock::new(password, salt)?).map_err(crate::stringify)?;
+            self.db
+                .execute(
+                    "INSERT INTO app_lock(id,verifier) SELECT 1,?1 WHERE ?2 IS NULL
+                 ON CONFLICT(id) DO NOTHING",
+                    params![&lock, &existing],
+                )
+                .and_then(|changed| {
+                    if existing.is_none() {
+                        Ok(changed)
+                    } else {
+                        self.db.execute(
+                            "UPDATE app_lock SET verifier=?1 WHERE id=1 AND verifier=?2",
+                            params![&lock, &existing],
+                        )
+                    }
+                })
+                .map_err(crate::stringify)?
+        } else if let Some(existing) = existing {
+            self.db
+                .execute(
+                    "DELETE FROM app_lock WHERE id=1 AND verifier=?1",
+                    [existing],
+                )
+                .map_err(crate::stringify)?
+        } else {
+            1
+        };
+        if changed == 0 {
+            return Err("Another window changed App lock. Reopen Settings and try again.".into());
+        }
         Ok(())
     }
 }

@@ -297,6 +297,10 @@ pub struct Ledger {
     pub scenarios: Vec<Scenario>,
     #[serde(default)]
     pub reports: Vec<Report>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub measures: Vec<crate::AnalysisMeasure>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub import_profiles: Vec<crate::ImportProfile>,
     #[serde(default)]
     pub month_closes: Vec<MonthClose>,
     #[serde(default)]
@@ -469,6 +473,18 @@ impl Ledger {
         keys(self.reconciliations.iter().map(|r| r.id.as_str()))?;
         keys(self.scenarios.iter().map(|s| s.id.as_str()))?;
         keys(self.reports.iter().map(|r| r.id.as_str()))?;
+        keys(self.measures.iter().map(|m| m.id.as_str()))?;
+        keys(self.import_profiles.iter().map(|p| p.id.as_str()))?;
+        if self.measures.len() > 100
+            || self.measures.iter().any(|m| !name(&m.name) || !m.valid())
+            || self.import_profiles.len() > 100
+            || self
+                .import_profiles
+                .iter()
+                .any(|p| !name(&p.name) || !p.valid())
+        {
+            return fail("A measure or import profile is invalid.");
+        }
         keys(self.month_closes.iter().map(|m| m.id.as_str()))?;
         if self.bills.iter().any(|b| {
             !name(&b.name)
@@ -562,9 +578,13 @@ impl Ledger {
             keys(r.tiles.iter().map(|t| t.id.as_str()))?;
             if !name(&r.name)
                 || r.tiles.len() > 60
-                || r.tiles
-                    .iter()
-                    .any(|t| !name(&t.title) || !crate::valid_tile(t))
+                || r.tiles.iter().any(|t| {
+                    !name(&t.title)
+                        || !crate::valid_tile(t)
+                        || t.measure
+                            .strip_prefix("custom:")
+                            .is_some_and(|id| !self.measures.iter().any(|m| m.id == id))
+                })
             {
                 return fail("A report contains an unsupported measure or chart.");
             }
@@ -679,6 +699,8 @@ const SECTIONS: &[&str] = &[
     "reconciliations",
     "scenarios",
     "reports",
+    "measures",
+    "importProfiles",
     "monthCloses",
 ];
 #[derive(Clone, Debug, Serialize, Deserialize)]

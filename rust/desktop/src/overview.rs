@@ -64,11 +64,12 @@ impl App {
             row![ui::title(title).width(Length::Fill), tools]
                 .spacing(12)
                 .align_y(Alignment::Center),
-            self.cash_hero(ledger, &entries, &totals, from, through),
+            self.period_summary(&totals),
         ]
         .spacing(17);
         if insights {
             return page
+                .push(self.cash_trend_panel(ledger, &entries, from, through))
                 .push(self.spending_card(ledger, &query, &totals, true))
                 .push(ui::panel(
                     "Period review",
@@ -87,76 +88,95 @@ impl App {
         }
         page = page.push(
             row![
+                self.cash_trend_panel(ledger, &entries, from, through)
+                    .width(Length::FillPortion(59))
+                    .height(254),
                 self.spending_card(ledger, &query, &totals, false)
-                    .width(Length::FillPortion(53))
-                    .height(255),
-                self.account_card(ledger)
-                    .width(Length::FillPortion(47))
-                    .height(255),
+                    .width(Length::FillPortion(41))
+                    .height(254),
             ]
-            .spacing(17),
+            .spacing(16),
         );
-        page.push(self.recent_card(ledger, &entries))
-            .push(
-                row![
-                    self.upcoming_card(ledger),
-                    self.budget_card(ledger, &totals)
-                ]
-                .spacing(17),
-            )
-            .into()
+        page.push(
+            row![
+                self.recent_card(ledger, &entries)
+                    .width(Length::FillPortion(59)),
+                self.account_card(ledger).width(Length::FillPortion(41)),
+            ]
+            .spacing(16),
+        )
+        .push(
+            row![
+                self.upcoming_card(ledger),
+                self.budget_card(ledger, &totals)
+            ]
+            .spacing(16),
+        )
+        .into()
     }
 
-    fn cash_hero<'a>(
-        &self,
-        ledger: &Ledger,
-        entries: &[&Entry],
-        totals: &Totals,
-        from: NaiveDate,
-        through: NaiveDate,
-    ) -> Element<'a, Message> {
-        let hero_ink = color!(0xfbF8eb);
-        let hero_muted = color!(0xc3d2c5);
-        let stat = |label: &'static str, glyph, amount, kind: &'static str| {
+    fn period_summary(&self, totals: &Totals) -> iced::widget::Container<'_, Message> {
+        let p = self.palette();
+        let stat = |label, amount, kind, color, detail| {
             button(
                 column![
-                    row![
-                        ui::icon(glyph, 14., color!(0xdce5aa)),
-                        text(label).size(14).color(hero_muted)
-                    ]
-                    .spacing(7)
-                    .align_y(Alignment::Center),
+                    text(label).size(15).color(p.muted),
                     text(self.money(amount))
-                        .size(18)
-                        .font(ui::SEMIBOLD)
-                        .color(hero_ink)
+                        .size(29)
+                        .font(ui::BOLD)
+                        .color(color),
+                    text(detail).size(13).color(p.muted)
                 ]
-                .spacing(5),
+                .spacing(3),
             )
-            .padding(0)
+            .padding([8, 12])
+            .width(Length::Fill)
             .style(button::text)
             .on_press(Message::OverviewDrill(kind, String::new()))
         };
-        let hero_totals = column![
-            text("Net cash flow").size(15).color(hero_muted),
-            button(
-                text(self.money(totals.net))
-                    .font(ui::BOLD)
-                    .size(62)
-                    .color(hero_ink)
-            )
-            .padding(0)
-            .style(button::text)
-            .on_press(Message::OverviewDrill("cashflow", String::new())),
-            ui::divider(Color::from_rgba(0.75, 0.83, 0.77, 0.19)),
+        container(
             row![
-                stat("Income", "down", totals.income, "income"),
-                stat("Expenses", "up", totals.expense, "spending")
+                stat(
+                    "Net cash flow",
+                    totals.net,
+                    "cashflow",
+                    p.accent,
+                    "Income less spending"
+                ),
+                stat(
+                    "Income",
+                    totals.income,
+                    "income",
+                    if p.bg == ui::DARK.bg {
+                        color!(0x78dbb8)
+                    } else {
+                        color!(0x06775c)
+                    },
+                    "Posted income"
+                ),
+                stat(
+                    "Spending",
+                    totals.expense,
+                    "spending",
+                    p.ink,
+                    "Posted expenses and refunds"
+                ),
             ]
-            .spacing(30),
-        ]
-        .spacing(11)
-        .width(Length::FillPortion(56));
+            .spacing(12),
+        )
+        .width(Length::Fill)
+        .padding([10, 12])
+        .style(ui::panel_surface)
+    }
+
+    fn cash_trend_panel<'a>(
+        &self,
+        ledger: &Ledger,
+        entries: &[&Entry],
+        from: NaiveDate,
+        through: NaiveDate,
+    ) -> iced::widget::Container<'a, Message> {
+        let p = self.palette();
         let mut daily = BTreeMap::<NaiveDate, i64>::new();
         for entry in entries.iter().filter(|e| e.kind != "transfer") {
             *daily.entry(entry.date).or_default() += activity_amount(entry);
@@ -175,7 +195,7 @@ impl App {
             running.fill(0);
         }
         let spark = column![
-            text("Cumulative cash flow").size(13).color(hero_muted),
+            text("Cumulative cash flow").size(13).color(p.muted),
             svg(svg::Handle::from_memory(cash_trend(&running).into_bytes()))
                 .width(Length::Fill)
                 .height(100)
@@ -184,39 +204,28 @@ impl App {
                 column![
                     text(from.format("%b %e").to_string())
                         .size(13)
-                        .color(hero_muted),
-                    text(self.money(0)).size(13).color(hero_ink)
+                        .color(p.muted),
+                    text(self.money(0)).size(13).color(p.ink)
                 ],
                 Space::with_width(Length::Fill),
                 column![
                     text(end.format("%b %e").to_string())
                         .size(13)
-                        .color(hero_muted),
+                        .color(p.muted),
                     text(self.money(running.last().copied().unwrap_or(0)))
                         .size(13)
-                        .color(hero_ink)
+                        .color(p.ink)
                 ]
                 .align_x(Alignment::End),
             ],
         ]
         .spacing(7)
-        .width(Length::FillPortion(44));
-        let backdrop = svg(svg::Handle::from_memory(
-            include_bytes!("../assets/cash-flow.svg").as_slice(),
-        ))
-        .width(Length::Fill)
-        .height(240)
-        .content_fit(ContentFit::Fill);
-        let hero = container(
-            row![hero_totals, spark]
-                .spacing(30)
-                .align_y(Alignment::Center),
+        .width(Length::Fill);
+        ui::panel(
+            "Cash flow",
+            Some(ui::link("Open reports", Message::Go(Page::Reports))),
+            spark,
         )
-        .padding([24, 30])
-        .width(Length::Fill)
-        .height(240)
-        .align_y(Alignment::Center);
-        iced::widget::stack![backdrop, hero].into()
     }
 
     fn spending_card<'a>(
@@ -588,10 +597,10 @@ fn cash_trend(values: &[i64]) -> String {
     let points = points.join(" ");
     format!(
         r##"<svg xmlns="http://www.w3.org/2000/svg" width="340" height="100" viewBox="0 0 340 100" preserveAspectRatio="none">
-        <defs><linearGradient id="fill" x2="0" y2="1"><stop stop-color="#d9e5ae" stop-opacity=".22"/><stop offset="1" stop-color="#d9e5ae" stop-opacity="0"/></linearGradient></defs>
-        <path d="M0 24h340M0 53h340M0 83h340" fill="none" stroke="#c1d6c2" opacity=".16"/>
+        <defs><linearGradient id="fill" x2="0" y2="1"><stop stop-color="#7d96ff" stop-opacity=".22"/><stop offset="1" stop-color="#7d96ff" stop-opacity="0"/></linearGradient></defs>
+        <path d="M0 24h340M0 53h340M0 83h340" fill="none" stroke="#9fb0d2" opacity=".16"/>
         <polygon points="0,100 {points} 340,100" fill="url(#fill)"/>
-        <polyline points="{points}" fill="none" stroke="#dfe6ad" stroke-width="1.8" stroke-linejoin="round"/>
+        <polyline points="{points}" fill="none" stroke="#3c65f0" stroke-width="1.8" stroke-linejoin="round"/>
     </svg>"##
     )
 }
