@@ -330,7 +330,7 @@ fn compatible_encrypted_backup_keeps_records_and_rejects_the_wrong_password() {
 }
 #[test]
 fn rust_restores_an_encrypted_webcrypto_backup() {
-    let input = include_str!("../../../test/webcrypto-backup.json");
+    let input = include_str!("fixtures/webcrypto-backup.json");
     let restored = decode_backup(input, "Mizan test fixture").unwrap();
     assert_eq!(restored.transactions.len(), 1);
     assert_eq!(restored.transactions[0].id, "fixture-amount");

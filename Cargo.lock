@@ -2390,7 +2390,6 @@ dependencies = [
  "serde_json",
  "sha2",
  "subtle",
- "wasm-bindgen",
  "zip 2.6.1",
 ]
 

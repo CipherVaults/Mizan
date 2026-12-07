@@ -21,7 +21,7 @@ pub const FONTS: [&[u8]; 3] = [
 ];
 
 pub fn window_icon() -> Option<iced::window::Icon> {
-    let mut decoder = png::Decoder::new(&include_bytes!("../../../dist/icon-192.png")[..]);
+    let mut decoder = png::Decoder::new(&include_bytes!("../assets/window-icon.png")[..]);
     decoder.set_transformations(png::Transformations::normalize_to_color8());
     let mut reader = decoder.read_info().ok()?;
     let mut pixels = vec![0; reader.output_buffer_size()];

@@ -1,1 +1,0 @@
-{"name":"mizan-ledger","private":true,"type":"module","scripts":{"test":"node --test","build":"node --check dist/app.js && node --check dist/app-lock.js && node --check dist/model.js && node --check dist/sw.js && node --check dist/backup.js && node --check dist/workspace.js && node --check dist/v1-storage.js"}}

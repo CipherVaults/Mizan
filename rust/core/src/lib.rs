@@ -13,6 +13,3 @@ pub use exports::*;
 pub use finance::*;
 pub use ledger::*;
 pub use statement::*;
-
-#[cfg(feature = "web")]
-mod web;

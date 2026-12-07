@@ -3,12 +3,6 @@ name = "mizan-core"
 version.workspace = true
 edition.workspace = true
 
-[lib]
-crate-type = ["rlib", "cdylib"]
-
-[features]
-web = ["dep:wasm-bindgen"]
-
 [dependencies]
 aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc"] }
 base64 = "0.22"
@@ -21,4 +15,3 @@ serde_json.workspace = true
 sha2 = "0.10"
 subtle = "2"
 zip = { version = "2", default-features = false }
-wasm-bindgen = { version = "0.2", optional = true }
