@@ -83,8 +83,9 @@ try {
   const reportDrawer=page.getByRole('dialog',{name:/Spending by category.*Groceries/});
   await reportDrawer.getByText('Desktop parity expense',{exact:true}).waitFor();
   await reportDrawer.getByRole('button',{name:'Open in Activity'}).click();
-  await page.getByText(/Spending by category.*Groceries.*59\.00 in the selected result/).waitFor();
-  await page.getByText('Desktop parity expense',{exact:true}).waitFor();
+  const activity=page.locator('#main');
+  await activity.getByText(/Spending by category.*Groceries.*59\.00 in the selected result/).waitFor();
+  await activity.getByText('Desktop parity expense',{exact:true}).waitFor();
   await page.getByRole('button',{name:'Back to report'}).click();
   await page.getByRole('heading',{name:'Spending by category'}).waitFor();
   await page.getByRole('button',{name:'Cash flow',exact:true}).click();
@@ -138,7 +139,7 @@ try {
   const food=page.getByRole('row',{name:/Food & drink/});
   await food.getByText(/3\.00/).first().waitFor();
   await food.getByRole('button',{name:'View entries'}).click();
-  await page.getByText('Cafe receipt',{exact:true}).waitFor();
+  await page.getByRole('dialog').getByText('Cafe receipt',{exact:true}).waitFor();
   await page.getByRole('dialog').getByRole('button',{name:'Close',exact:true}).click();
   await page.getByRole('button',{name:'Plan',exact:true}).click();
   await page.getByRole('button',{name:'Planning workspace'}).click();
@@ -179,7 +180,7 @@ try {
   await editor.getByRole('button',{name:'Save entry'}).click();
   await editor.waitFor({state:'hidden'});
   await page.getByRole('navigation').getByRole('button',{name:'Activity',exact:true}).click();
-  await page.getByText('Offline USD entry',{exact:true}).waitFor();
+  await page.locator('#main').getByText('Offline USD entry',{exact:true}).waitFor();
   await page.getByRole('button',{name:'Settings',exact:true}).click();
   await page.getByRole('button',{name:'Set password',exact:true}).click();
   const lockSetup=page.getByRole('dialog',{name:'Set a password'});
