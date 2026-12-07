@@ -304,7 +304,7 @@ dialog::backdrop{background:#101c18a0}
 .entry-type button{display:flex;align-items:center;justify-content:center;gap:5px}
 .modal-foot{position:sticky;bottom:0;z-index:1;background:var(--paper);padding-block:7px}
 .recent-ledger{padding:8px 0 0;border-top:1px solid var(--border)}
-.pie-layout .legend,.chart-breakdown .legend{max-height:190px;overflow:auto}
+.pie-layout .legend,.chart-breakdown .legend{max-height:238px;overflow:auto}
 .donut-total{text-align:center;line-height:1.2}
 .donut-total small{display:block;font-weight:400;color:var(--muted)}
 .hero-chart .chart-axis span:last-child{text-align:right}

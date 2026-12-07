@@ -41,7 +41,7 @@ export function workspace(ui) {
   const field = (name, caption, value = '', attrs = 'required') => label(caption,textInput(name,value,attrs));
   const date = (caption, value = today(), name = 'date', required = true) => label(caption,dateInput(name,value,required));
   const amount = (name = 'amount',caption = 'Amount',value = '') => field(name,caption,value,'required inputmode="decimal"');
-  const picker = (name, caption, choices, value) => label(caption,select(name,choices,value));
+  const picker = (name, caption, choices, value) => label(caption,select(name,choices,value,`aria-label="${e(caption)}"`));
   const positive = value => {
     const amount = minor(value);
     if (!(amount > 0)) throw new Error('Enter an amount greater than zero.');

@@ -16,7 +16,7 @@ use iced::widget::{
     button, checkbox, column, container, opaque, pick_list, row, scrollable, text, text_input,
     Space,
 };
-use iced::{color, keyboard, Alignment, Color, Element, Length, Subscription, Task};
+use iced::{keyboard, Alignment, Color, Element, Length, Subscription, Task};
 use mizan_core::*;
 use reporting::{LocalTarget, ReportState, ReportView};
 use serde_json::Value;
@@ -862,7 +862,7 @@ impl App {
             }
             Message::StatementFile(result) => {
                 if let Some(bytes) = result? {
-                    if bytes.starts_with(b"PK") {
+                    if bytes.starts_with(b"PK\x03\x04") {
                         let sheets = statement_sheets(&bytes)?;
                         self.pending = Some(Pending::Workbook(bytes, sheets));
                         self.new_form("Choose worksheet");
