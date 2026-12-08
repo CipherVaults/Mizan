@@ -41,25 +41,33 @@ jobs:
           $data = Join-Path $env:RUNNER_TEMP 'mizan-smoke.sqlite3'
           $exe = Join-Path $appDir 'mizan.exe'
           $setup = (Resolve-Path 'packaging/Mizan-Setup.exe').Path
-          function Install-Mizan {
-            $proc = Start-Process -FilePath $setup -ArgumentList "/S /D=$appDir" -PassThru -Wait
+          $previousSetup = Join-Path $env:RUNNER_TEMP 'Mizan-1.2.0-Setup.exe'
+          Invoke-WebRequest -Uri 'https://github.com/CipherVaults/Mizan/releases/download/v1.2.0/Mizan-Setup.exe' -OutFile $previousSetup
+          if ((Get-FileHash -LiteralPath $previousSetup -Algorithm SHA256).Hash.ToLowerInvariant() -ne '0f6ba30ebd904ad109b61425f7ac4143a6d7a695dca0e9c37186d98c29e9b186') {
+            throw 'The previous installer did not match its published SHA-256.'
+          }
+          function Install-Mizan($installer) {
+            $proc = Start-Process -FilePath $installer -ArgumentList "/S /D=$appDir" -PassThru -Wait
             if ($proc.ExitCode -ne 0 -or !(Test-Path $exe)) { throw 'Mizan setup did not install the executable.' }
           }
           function Test-Mizan($mode) {
             $proc = Start-Process -FilePath $exe -ArgumentList "--smoke-test $mode `"$data`"" -PassThru -Wait
             if ($proc.ExitCode -ne 0) { throw "Installed Mizan failed its $mode smoke test." }
           }
-          Install-Mizan
-          $publisher = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Mizan').Publisher
-          if ($publisher -ne 'CipherVaults') { throw 'Mizan publisher metadata is missing.' }
+          Install-Mizan $previousSetup
+          Test-Mizan 'create'
+          Install-Mizan $setup
+          Test-Mizan 'verify'
+          $installed = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Mizan'
+          if ($installed.Publisher -ne 'CipherVaults') { throw 'Mizan publisher metadata is missing.' }
+          if ($installed.DisplayVersion -ne (Get-Item -LiteralPath $setup).VersionInfo.FileVersion) {
+            throw 'The upgraded app version does not match the installer.'
+          }
           $desktopLink = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Mizan.lnk'
           if (!(Test-Path -LiteralPath $desktopLink)) { throw 'Mizan desktop shortcut is missing.' }
           $shell = New-Object -ComObject WScript.Shell
           $shortcut = $shell.CreateShortcut($desktopLink)
           if ($shortcut.TargetPath -ne $exe -or $shortcut.IconLocation -ne "$exe,0") { throw 'Mizan desktop shortcut does not point to the installed app and icon.' }
-          Test-Mizan 'create'
-          Install-Mizan
-          Test-Mizan 'verify'
           $guiProfile = Join-Path $env:RUNNER_TEMP 'Mizan window test'
           $previousProfile = $env:LOCALAPPDATA
           $env:LOCALAPPDATA = $guiProfile
@@ -76,8 +84,15 @@ jobs:
             $env:LOCALAPPDATA = $previousProfile
             if (!$gui.HasExited) { Stop-Process -Id $gui.Id }
           }
+      - name: Write installer checksum
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash -LiteralPath 'packaging/Mizan-Setup.exe' -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  Mizan-Setup.exe" | Set-Content -Encoding ascii -LiteralPath 'packaging/Mizan-Setup.exe.sha256'
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: Mizan-Windows
-          path: packaging/Mizan-Setup.exe
+          path: |
+            packaging/Mizan-Setup.exe
+            packaging/Mizan-Setup.exe.sha256
           if-no-files-found: error
