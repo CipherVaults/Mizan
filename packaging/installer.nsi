@@ -1,7 +1,7 @@
 Unicode True
 Name "Mizan"
 BrandingText "CipherVaults"
-!define MIZAN_VERSION "1.2.0"
+!define MIZAN_VERSION "1.3.0"
 VIProductVersion "${MIZAN_VERSION}.0"
 VIAddVersionKey /LANG=1033 "ProductName" "Mizan"
 VIAddVersionKey /LANG=1033 "CompanyName" "CipherVaults"

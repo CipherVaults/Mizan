@@ -2972,6 +2972,7 @@ impl App {
                             title: title.to_owned(),
                             colors: colors.clone(),
                             labels: cells.iter().map(cell_label).collect(),
+                            values: cells.iter().map(|cell| format_value(cell.amount)).collect(),
                         })
                         .height(170)
                         .width(Length::Fill);
@@ -3127,7 +3128,10 @@ impl App {
                                 .push(text(col_label(&cell.column)).size(14).color(palette.muted));
                         }
                         let mut name = row![].spacing(8).align_y(Alignment::Center);
-                        if plot == "donut" && !ledger.settings.hide && cell.amount > 0 {
+                        if matches!(plot, "donut" | "bar")
+                            && !ledger.settings.hide
+                            && cell.amount != 0
+                        {
                             name = name.push(swatch(colors[index]));
                         }
                         let actions = controls(cell);
