@@ -19,12 +19,15 @@ pub struct Chart {
     pub values: Vec<String>,
 }
 
-const PALETTE: [Color; 5] = [
+const PALETTE: [Color; 8] = [
     Color::from_rgb(0.22, 0.49, 0.41),
     Color::from_rgb(0.76, 0.46, 0.28),
     Color::from_rgb(0.36, 0.54, 0.73),
     Color::from_rgb(0.65, 0.41, 0.62),
     Color::from_rgb(0.49, 0.58, 0.35),
+    Color::from_rgb(0.70, 0.32, 0.43),
+    Color::from_rgb(0.39, 0.42, 0.76),
+    Color::from_rgb(0.63, 0.50, 0.22),
 ];
 
 pub fn series_colors(cells: &[Cell], kind: &str) -> Vec<Color> {
@@ -74,6 +77,16 @@ impl Chart {
             .as_ref()
             .is_some_and(|selected| self.point(&self.cells[index]).as_ref() == Some(selected))
     }
+
+    fn click_index(&self, size: Size, position: Point) -> Option<usize> {
+        if matches!(self.kind.as_str(), "donut" | "stacked bar") {
+            return self.mark_at(size, position);
+        }
+        // Clicking a category band also works when the bar is too small to target.
+        let band = size.width / self.cells.len().max(1) as f32;
+        let index = (position.x / band) as usize;
+        (index < self.cells.len()).then_some(index)
+    }
 }
 
 impl Program<Message> for Chart {
@@ -92,14 +105,7 @@ impl Program<Message> for Chart {
         let Some(position) = cursor.position_in(bounds) else {
             return (canvas::event::Status::Ignored, None);
         };
-        let picked = if matches!(self.kind.as_str(), "donut" | "stacked bar") {
-            self.mark_at(bounds.size(), position)
-        } else {
-            // Clicking a category band also works when the bar is too small to target.
-            let band = bounds.width / self.cells.len().max(1) as f32;
-            Some((position.x / band) as usize)
-        };
-        let message = picked.and_then(|index| {
+        let message = self.click_index(bounds.size(), position).and_then(|index| {
             let cell = self.cells.get(index)?;
             if let Some((source, _, _)) = &self.source {
                 self.point(cell)
@@ -114,6 +120,23 @@ impl Program<Message> for Chart {
             }
         });
         (canvas::event::Status::Captured, message)
+    }
+
+    fn mouse_interaction(
+        &self,
+        _: &(),
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+    ) -> mouse::Interaction {
+        let target = cursor
+            .position_in(bounds)
+            .and_then(|position| self.click_index(bounds.size(), position))
+            .and_then(|index| self.cells.get(index));
+        if target.is_some_and(|cell| self.source.is_some() || !cell.ids.is_empty()) {
+            mouse::Interaction::Pointer
+        } else {
+            mouse::Interaction::default()
+        }
     }
 
     fn draw(
@@ -246,10 +269,10 @@ impl Chart {
             }
         } else {
             let border = svg_color(palette.border);
-            for y in [12., mid, size.height - 12.] {
+            for (y, width) in [(12., 1.), (mid, 1.5), (size.height - 12., 1.)] {
                 let _ = write!(
                     marks,
-                    r#"<path d="M 0 {y} H {}" stroke="{border}"/>"#,
+                    r#"<path d="M 0 {y} H {}" stroke="{border}" stroke-width="{width}"/>"#,
                     size.width
                 );
             }
@@ -317,8 +340,7 @@ impl Chart {
             label.truncate(boundaries[end.saturating_sub(1)]);
             label.push('…');
         }
-        let width = (text_width(&label, SEMIBOLD, 15.) + 34.)
-            .max(text_width(value, REGULAR, 14.) + 24.)
+        let width = (text_width(&label, SEMIBOLD, 15.).max(text_width(value, REGULAR, 14.)) + 34.)
             .min(room);
         let x = if cursor.x + width + 2. * GAP <= size.width {
             cursor.x + GAP
@@ -354,7 +376,7 @@ impl Chart {
         });
         frame.fill_text(canvas::Text {
             content: value.clone(),
-            position: Point::new(x + 12., y + 29.),
+            position: Point::new(x + 26., y + 29.),
             color: palette.muted,
             font: REGULAR,
             size: 14.0.into(),
@@ -557,7 +579,7 @@ pub struct Forecast {
     pub show_scenario: bool,
 }
 
-pub const BASELINE: Color = Color::from_rgb(0.65, 0.69, 0.66);
+pub const BASELINE: Color = Color::from_rgb(0.42, 0.50, 0.48);
 
 impl Program<Message> for Forecast {
     type State = ();
@@ -602,7 +624,7 @@ impl Program<Message> for Forecast {
         };
         frame.stroke(
             &geometry(false),
-            Stroke::default().with_color(BASELINE).with_width(1.5),
+            Stroke::default().with_color(BASELINE).with_width(2.),
         );
         if self.show_scenario {
             frame.stroke(

@@ -1,10 +1,12 @@
 use chrono::{Days, NaiveDate};
-use iced::widget::{button, column, container, row, scrollable, svg, text, Space};
+use iced::widget::{button, column, container, row, scrollable, svg, text, tooltip, Space};
 use iced::{color, Alignment, Color, ContentFit, Element, Length};
 use mizan_core::{balance, occurrences, report, summarize, Entry, Filter, Ledger, Totals};
 use std::collections::BTreeMap;
 
-use crate::{activity_amount, design as ui, label_for, today, App, Message, Page};
+use crate::{
+    account_kind_label, activity_amount, design as ui, label_for, today, App, Message, Page,
+};
 
 impl App {
     pub fn overview<'a>(&'a self, ledger: &'a Ledger, insights: bool) -> Element<'a, Message> {
@@ -25,19 +27,30 @@ impl App {
         let caption = if ledger.settings.start_day == 1 {
             from.format("%B %Y").to_string()
         } else {
-            format!("{} – {}", from.format("%b %e"), through.format("%b %e"))
+            format!("{} – {}", from.format("%b %-d"), through.format("%b %-d"))
+        };
+        let hint = |control, label| {
+            tooltip(control, text(label).size(14), tooltip::Position::Bottom)
+                .padding(7)
+                .style(ui::panel_surface)
         };
         let date_control = container(
             row![
-                button(ui::icon("left", 17., p.muted))
-                    .padding(8)
-                    .style(button::text)
-                    .on_press(Message::Period(-1)),
+                hint(
+                    button(ui::icon("left", 17., p.muted))
+                        .padding(8)
+                        .style(button::text)
+                        .on_press(Message::Period(-1)),
+                    "Previous period",
+                ),
                 text(caption).font(ui::SEMIBOLD).size(15),
-                button(ui::icon("right", 17., p.muted))
-                    .padding(8)
-                    .style(button::text)
-                    .on_press(Message::Period(1)),
+                hint(
+                    button(ui::icon("right", 17., p.muted))
+                        .padding(8)
+                        .style(button::text)
+                        .on_press(Message::Period(1)),
+                    "Next period",
+                ),
             ]
             .spacing(10)
             .align_y(Alignment::Center),
@@ -46,20 +59,31 @@ impl App {
         .style(move |_| ui::box_style(p.paper, p.border, 11.));
         let tools = row![
             date_control,
-            ui::secondary(ui::icon(
+            hint(
+                ui::secondary(ui::icon(
+                    if ledger.settings.hide {
+                        "eye-off"
+                    } else {
+                        "eye"
+                    },
+                    17.,
+                    p.ink,
+                ))
+                .on_press(Message::ToggleHide),
                 if ledger.settings.hide {
-                    "eye-off"
+                    "Show amounts"
                 } else {
-                    "eye"
+                    "Hide amounts"
                 },
-                17.,
-                p.ink
-            ))
-            .on_press(Message::ToggleHide),
+            ),
         ]
         .spacing(8)
         .align_y(Alignment::Center);
-        let title = if insights { "Insights" } else { "Overview" };
+        let title = if insights {
+            Page::Insights.label()
+        } else {
+            Page::Overview.label()
+        };
         let mut page = column![
             row![ui::title(title).width(Length::Fill), tools]
                 .spacing(12)
@@ -159,7 +183,7 @@ impl App {
                     totals.expense,
                     "spending",
                     p.ink,
-                    "Posted expenses and refunds"
+                    "Expenses less refunds"
                 ),
             ]
             .spacing(12),
@@ -202,14 +226,14 @@ impl App {
                 .content_fit(ContentFit::Fill),
             row![
                 column![
-                    text(from.format("%b %e").to_string())
+                    text(from.format("%b %-d").to_string())
                         .size(13)
                         .color(p.muted),
                     text(self.money(0)).size(13).color(p.ink)
                 ],
                 Space::with_width(Length::Fill),
                 column![
-                    text(end.format("%b %e").to_string())
+                    text(end.format("%b %-d").to_string())
                         .size(13)
                         .color(p.muted),
                     text(self.money(running.last().copied().unwrap_or(0)))
@@ -241,9 +265,9 @@ impl App {
         cells.retain(|cell| cell.amount != 0);
         cells.sort_by_key(|c| std::cmp::Reverse(c.amount));
         let jump = if expanded {
-            Some(ui::link("Reports", Message::Go(Page::Reports)))
+            Some(ui::link("Open reports", Message::Go(Page::Reports)))
         } else {
-            Some(ui::link("Insights", Message::Go(Page::Insights)))
+            Some(ui::link("View insights", Message::Go(Page::Insights)))
         };
         if cells.is_empty() {
             return ui::panel(
@@ -271,47 +295,59 @@ impl App {
             };
             let dot = container(Space::new(8, 8))
                 .style(move |_| ui::box_style(color, Color::TRANSPARENT, 4.));
-            legend = legend.push(
-                button(
-                    row![
-                        dot,
-                        text(crate::reporting::dimension_value(
-                            ledger, "category", &c.row
-                        ))
-                        .color(p.muted)
-                        .size(14)
-                        .width(Length::Fill),
-                        text(self.money(c.amount)).font(ui::SEMIBOLD).size(14),
-                    ]
+            let name = text(crate::reporting::dimension_value(
+                ledger, "category", &c.row,
+            ))
+            .size(14)
+            .color(p.muted)
+            .width(Length::Fill);
+            let amount = text(self.money(c.amount)).font(ui::SEMIBOLD).size(14);
+            let details: Element<'a, Message> = if expanded || !show_ring {
+                row![name, amount]
                     .spacing(8)
-                    .align_y(Alignment::Center),
-                )
-                .padding(4)
-                .style(button::text)
-                .width(Length::Fill)
-                .on_press(Message::OverviewDrill("spending", c.row.clone())),
+                    .align_y(Alignment::Center)
+                    .into()
+            } else {
+                column![name, amount].spacing(2).into()
+            };
+            legend = legend.push(
+                button(row![dot, details].spacing(8).align_y(Alignment::Center))
+                    .padding([4, 6])
+                    .style(button::text)
+                    .width(Length::Fill)
+                    .on_press(Message::OverviewDrill("spending", c.row.clone())),
             );
         }
-        let legend = scrollable(legend).height(Length::Shrink);
-        let mut content = row![].spacing(16).align_y(Alignment::Center);
+        let legend = scrollable(container(legend).padding(iced::Padding::ZERO.right(9)))
+            .height(Length::Shrink)
+            .direction(scrollable::Direction::Vertical(
+                scrollable::Scrollbar::new().width(4).scroller_width(4),
+            ));
+        let mut content = row![].spacing(12).align_y(Alignment::Center);
         if show_ring {
-            let ring = donut_art(&cells, &colors, false);
-            content = content.push(iced::widget::stack![
-                svg(svg::Handle::from_memory(ring.into_bytes()))
-                    .width(124)
-                    .height(124),
-                container(
-                    column![
-                        text("Total").size(12).color(p.muted),
-                        text(self.money(totals.expense)).size(14).font(ui::SEMIBOLD)
-                    ]
-                    .align_x(Alignment::Center)
-                )
-                .center(124)
-            ]);
+            let ring = donut_art(&cells, &colors);
+            content = content.push(
+                column![
+                    svg(svg::Handle::from_memory(ring.into_bytes()))
+                        .width(96)
+                        .height(96),
+                    text("Total spending").size(13).color(p.muted),
+                    text(self.money(totals.expense))
+                        .size(15)
+                        .font(ui::SEMIBOLD)
+                        .align_x(Alignment::Center)
+                ]
+                .spacing(3)
+                .align_x(Alignment::Center)
+                .width(110),
+            );
         }
         ui::panel(
-            "Spending by category",
+            if expanded {
+                "Spending by category"
+            } else {
+                "Spending"
+            },
             jump,
             content.push(
                 container(legend)
@@ -324,17 +360,14 @@ impl App {
     fn account_card<'a>(&self, ledger: &'a Ledger) -> iced::widget::Container<'a, Message> {
         let p = self.palette();
         let mut items = column![].spacing(2);
+        if ledger.accounts.is_empty() {
+            items = items.push(text("Add an account to track balances here.").color(p.muted));
+        }
         for (index, account) in ledger.accounts.iter().take(3).enumerate() {
             if index != 0 {
                 items = items.push(ui::divider(p.border));
             }
-            let account_type = match account.kind.as_str() {
-                "card" => "Credit card",
-                "checking" => "Checking",
-                "savings" => "Savings",
-                "loan" => "Loan",
-                _ => "Cash",
-            };
+            let account_type = account_kind_label(&account.kind);
             items = items.push(
                 button(
                     row![
@@ -351,7 +384,9 @@ impl App {
                             text(account_type).color(p.muted).size(14)
                         ]
                         .width(Length::Fill),
-                        text(self.money(balance(ledger, &account.id, None))).size(16),
+                        text(self.money(balance(ledger, &account.id, None)))
+                            .font(ui::SEMIBOLD)
+                            .size(16),
                     ]
                     .spacing(11)
                     .align_y(Alignment::Center),
@@ -401,7 +436,7 @@ impl App {
                     ),
                     column![
                         text(&bill.name).font(ui::SEMIBOLD),
-                        text(date.format("%b %e").to_string())
+                        text(date.format("%b %-d").to_string())
                             .size(14)
                             .color(p.muted)
                     ]
@@ -413,8 +448,8 @@ impl App {
             );
         }
         ui::panel(
-            "Coming up",
-            Some(ui::link("Bills", Message::Go(Page::Plan))),
+            "Upcoming bills and income",
+            Some(ui::link("Open plan", Message::Go(Page::Plan))),
             rows,
         )
     }
@@ -447,7 +482,13 @@ impl App {
             rows = rows.push(
                 row![
                     text(label).font(ui::SEMIBOLD).width(Length::Fill),
-                    text(format!("{} left", self.money(budget.amount - spent))).color(p.muted),
+                    text(if spent > budget.amount {
+                        format!("{} over", self.money(spent - budget.amount))
+                    } else {
+                        format!("{} left", self.money(budget.amount - spent))
+                    })
+                    .font(ui::SEMIBOLD)
+                    .color(p.muted),
                 ]
                 .spacing(8),
             );
@@ -475,17 +516,17 @@ impl App {
                     text("ENTRY")
                         .size(12)
                         .color(p.muted)
-                        .width(Length::FillPortion(39)),
+                        .width(Length::FillPortion(34)),
                     text("CATEGORY")
                         .size(12)
                         .color(p.muted)
-                        .width(Length::FillPortion(22)),
+                        .width(Length::FillPortion(19)),
                     text("ACCOUNT")
                         .size(12)
                         .color(p.muted)
-                        .width(Length::FillPortion(22)),
+                        .width(Length::FillPortion(21)),
                     container(text("AMOUNT").size(12).color(p.muted))
-                        .align_right(Length::FillPortion(17)),
+                        .align_right(Length::FillPortion(26)),
                 ]
                 .spacing(11)
                 .padding([4, 0]),
@@ -509,21 +550,25 @@ impl App {
                         ui::badge(glyph, p),
                         column![
                             text(&entry.name).size(16).font(ui::SEMIBOLD),
-                            text(entry.date.format("%b %e").to_string())
+                            text(entry.date.format("%b %-d").to_string())
                                 .size(14)
                                 .color(p.muted)
                         ]
-                        .width(Length::FillPortion(39)),
+                        .width(Length::FillPortion(34)),
                         text(category_name)
                             .size(14)
                             .color(p.muted)
-                            .width(Length::FillPortion(22)),
+                            .width(Length::FillPortion(19)),
                         text(label_for(ledger, &entry.account))
                             .size(14)
                             .color(p.muted)
-                            .width(Length::FillPortion(22)),
-                        container(text(self.money(activity_amount(entry))).size(16))
-                            .align_right(Length::FillPortion(17)),
+                            .width(Length::FillPortion(21)),
+                        container(
+                            text(self.money(activity_amount(entry)))
+                                .size(16)
+                                .font(ui::SEMIBOLD),
+                        )
+                        .align_right(Length::FillPortion(26)),
                     ]
                     .spacing(11)
                     .align_y(Alignment::Center),
@@ -547,7 +592,7 @@ impl App {
     }
 }
 
-fn donut_art(cells: &[mizan_core::Cell], colors: &[Color], hidden: bool) -> String {
+fn donut_art(cells: &[mizan_core::Cell], colors: &[Color]) -> String {
     use std::fmt::Write;
 
     let radius = 49.5;
@@ -557,7 +602,7 @@ fn donut_art(cells: &[mizan_core::Cell], colors: &[Color], hidden: bool) -> Stri
     );
     let mut offset = 0.;
     let total = cells.iter().map(|cell| cell.amount.max(0)).sum::<i64>();
-    if hidden || total == 0 {
+    if total == 0 {
         out.push_str(r##"<circle cx="56" cy="56" r="49.5" stroke="#cbd5c9"/>"##);
     } else {
         for (i, cell) in cells.iter().enumerate().filter(|(_, cell)| cell.amount > 0) {

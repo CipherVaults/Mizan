@@ -41,11 +41,11 @@ New ledgers use **EGP**. Choose **EGP** or **USD** per entry. A foreign-currency
 
 ## Report Builder
 
-Open **Reports → Report Builder** to choose a chart, measure, row dimension, and column dimension. Use slicers to filter by date, account, category, project, entry type, or original currency. **Spending** switches between donut, bars, and table while keeping your active filters. The chart legend and tables show amounts alongside their category names.
+Open **Reports → New report** to choose a chart, measure, row grouping, and column grouping. In a saved report, choose **Add tile**. Use slicers to filter by date, account, category, project, entry type, or original currency. **Spending** switches between donut, bars, and table while keeping your active filters. The chart legend and tables show amounts alongside their category names.
 
-![Spending report with slicers and a table of category totals in EGP](docs/screenshots/windows-spending.png)
+![Spending report with slicers, a category donut chart, and amounts in EGP](docs/screenshots/windows-spending.png)
 
-**Budget vs Actual** groups planned spending, actual spending, and the difference by category and month.
+**Budget vs. actual** groups planned spending, actual spending, and the difference by category and month.
 
 ![Budget vs Actual report with budget and spending amounts arranged by category and month](docs/screenshots/windows-budget-vs-actual.png)
 
@@ -58,7 +58,7 @@ Open **Reports → Report Builder** to choose a chart, measure, row dimension, a
 
 - Select **Settings → Statement import → Import CSV or Excel statement** to open a UTF-8 CSV file or an Excel `.xlsx` worksheet. Map the date, description, and signed amount columns, then review duplicate and transfer matches. Save a profile to reuse the mapping when another statement has the same headers.
 - **Planning workspace** compares saved scenarios with a 90-day baseline forecast, including each scenario’s lowest balance, date, and ending balance.
-- **Savings goal seek** calculates the equal monthly contribution needed for a target based on what you have saved and the time you have left. The calculation assumes no interest.
+- **Savings goal calculator** shows the equal monthly contribution needed for a target based on what you have saved and the time you have left. The calculation assumes no interest.
 - Record assets and debt payments, reconcile statements, or save a month-close snapshot to export as PDF or Excel.
 
 ![Planning workspace with the 90-day cash forecast and scenario comparison](docs/screenshots/windows-planning.png)
