@@ -1,6 +1,6 @@
 use crate::{design, named_choices, today, Choice, Message};
-use iced::widget::{checkbox, column, row, scrollable, text, text_input};
-use iced::{Element, Length};
+use iced::widget::{checkbox, column, container, row, scrollable, text, text_input};
+use iced::{Alignment, Element, Length};
 use mizan_core::{Filter, Ledger, ReportPoint, Tile};
 use serde::{Deserialize, Serialize};
 
@@ -93,7 +93,7 @@ pub fn built_in(name: &str) -> Vec<Tile> {
         _ => &[
             ("Net cash flow", "line", "cash flow", "day"),
             ("Spending by category", "donut", "spending", "category"),
-            ("Income by source", "bar", "income", "category"),
+            ("Income by category", "bar", "income", "category"),
         ],
     };
     tiles
@@ -167,18 +167,18 @@ impl ReportState {
     }
 
     pub fn apply_dates(&mut self) -> mizan_core::Result<()> {
-        let parse = |index: usize| {
-            let value = &self.dates[index];
+        let parse = |index: usize, label: &str| {
+            let value = self.dates[index].trim();
             if value.is_empty() {
                 Ok(None)
             } else {
                 value
                     .parse::<chrono::NaiveDate>()
                     .map(Some)
-                    .map_err(|_| "Enter dates in YYYY-MM-DD format.".to_owned())
+                    .map_err(|_| format!("Use YYYY-MM-DD for the {label}."))
             }
         };
-        let (from, through) = (parse(0)?, parse(1)?);
+        let (from, through) = (parse(0, "start date")?, parse(1, "end date")?);
         if from
             .zip(through)
             .is_some_and(|(from, through)| from > through)
@@ -187,6 +187,8 @@ impl ReportState {
         }
         self.filter.from = from;
         self.filter.through = through;
+        self.dates =
+            [from, through].map(|date| date.map_or(String::new(), |value| value.to_string()));
         Ok(())
     }
 
@@ -226,7 +228,7 @@ impl ReportState {
             ),
             (
                 "kind",
-                "Type",
+                "Entry type",
                 [
                     ("expense", "Expense"),
                     ("income", "Income"),
@@ -243,7 +245,7 @@ impl ReportState {
             ),
             (
                 "currency",
-                "Currency",
+                "Entry currency",
                 crate::choices(&["EGP", "USD"])
                     .into_iter()
                     .chain(
@@ -260,10 +262,11 @@ impl ReportState {
         ];
         let date = |index: usize, label| {
             column![
-                text(label).size(14),
+                text(label).font(design::SEMIBOLD).size(14),
                 text_input("YYYY-MM-DD", &self.dates[index])
                     .width(142)
-                    .padding(7)
+                    .size(15)
+                    .padding([9, 11])
                     .style(design::field)
                     .on_input(move |value| Message::ReportDate(index, value))
                     .on_submit(Message::ApplyReportDates)
@@ -272,21 +275,20 @@ impl ReportState {
         };
         let mut bar = row![].spacing(7);
         let mut picked = row![].spacing(6);
-        if self.filter.from.is_some() || self.filter.through.is_some() {
-            let limit = |date: Option<chrono::NaiveDate>| {
-                date.map_or("Any date".into(), |date| date.to_string())
-            };
+        let date_label = |date: chrono::NaiveDate| date.format("%b %-d, %Y").to_string();
+        let applied_dates = match (self.filter.from, self.filter.through) {
+            (Some(from), Some(through)) if from == through => Some(date_label(from)),
+            (Some(from), Some(through)) => {
+                Some(format!("{} – {}", date_label(from), date_label(through)))
+            }
+            (Some(from), None) => Some(format!("From {}", date_label(from))),
+            (None, Some(through)) => Some(format!("Through {}", date_label(through))),
+            (None, None) => None,
+        };
+        let mut has_selection = applied_dates.is_some();
+        if let Some(label) = applied_dates {
             picked = picked.push(
-                design::glyph_button(
-                    "close",
-                    format!(
-                        "{} to {}",
-                        limit(self.filter.from),
-                        limit(self.filter.through)
-                    ),
-                    true,
-                )
-                .on_press(Message::ClearReportDates),
+                design::glyph_button("close", label, true).on_press(Message::ClearReportDates),
             );
         }
         let mut options = None;
@@ -301,47 +303,66 @@ impl ReportState {
                 design::glyph_button("filter", title, active).on_press(Message::OpenSlicer(key)),
             );
             for id in selected {
+                has_selection = true;
                 let label = choices
                     .iter()
                     .find(|choice| choice.value == *id)
                     .map_or(id.as_str(), |choice| &choice.label);
                 picked = picked.push(
-                    design::glyph_button("close", format!("{caption}: {label}"), true)
+                    design::glyph_button("close", format!("{caption} · {label}"), true)
                         .on_press(Message::ToggleSlicer(key, id.clone())),
                 );
             }
             if active {
-                let rows = choices
-                    .into_iter()
-                    .fold(column![].spacing(9), |rows, choice| {
-                        rows.push(
-                            checkbox(choice.label, selected.contains(&choice.value)).on_toggle(
-                                move |_| Message::ToggleSlicer(key, choice.value.clone()),
-                            ),
-                        )
-                    });
+                let rows = if choices.is_empty() {
+                    column![text("No options available.").size(15)]
+                } else {
+                    choices
+                        .into_iter()
+                        .fold(column![].spacing(9), |rows, choice| {
+                            rows.push(
+                                checkbox(choice.label, selected.contains(&choice.value))
+                                    .size(18)
+                                    .text_size(15)
+                                    .font(design::REGULAR)
+                                    .on_toggle(move |_| {
+                                        Message::ToggleSlicer(key, choice.value.clone())
+                                    }),
+                            )
+                        })
+                };
                 options = Some(
-                    design::panel(
-                        caption,
-                        None,
-                        scrollable(rows).height(Length::Shrink).width(Length::Fill),
+                    container(
+                        column![
+                            text(caption).font(design::SEMIBOLD).size(15),
+                            scrollable(rows).height(Length::Shrink).width(Length::Fill)
+                        ]
+                        .spacing(8),
                     )
-                    .max_height(210),
+                    .padding([10, 12])
+                    .width(Length::Fill)
+                    .max_width(380)
+                    .max_height(180)
+                    .style(|theme| {
+                        let palette = design::palette(theme);
+                        design::box_style(palette.bg, palette.border, 9.)
+                    }),
                 );
             }
         }
         if let Some(point) = &self.filter.point {
+            has_selection = true;
             picked = picked.push(
                 design::glyph_button(
                     "close",
                     if matches!(point.column_group.as_str(), "" | "none") {
                         format!(
-                            "Chart: {}",
+                            "Selection · {}",
                             dimension_value(ledger, &point.group, &point.row)
                         )
                     } else {
                         format!(
-                            "Chart: {} · {}",
+                            "Selection · {} · {}",
                             dimension_value(ledger, &point.group, &point.row),
                             dimension_value(ledger, &point.column_group, &point.column)
                         )
@@ -351,23 +372,37 @@ impl ReportState {
                 .on_press(Message::ClearReportPoint),
             );
         }
-        let mut panel = column![
+        let mut filters = column![
             row![
-                date(0, "From"),
-                date(1, "Through"),
-                design::glyph_button("check", "Apply dates", false)
-                    .on_press(Message::ApplyReportDates),
-                design::glyph_button("close", "Clear all", false).on_press(Message::ClearReport)
+                text("Filters")
+                    .font(design::SEMIBOLD)
+                    .size(17)
+                    .width(Length::Fill),
+                design::text_action("close", "Clear filters").on_press(Message::ClearReport)
             ]
-            .align_y(iced::Alignment::End)
-            .spacing(9),
-            bar.wrap(),
-            picked.wrap()
+            .align_y(Alignment::Center),
+            row![
+                date(0, "Start date"),
+                date(1, "End date"),
+                design::glyph_button("check", "Apply dates", false)
+                    .on_press(Message::ApplyReportDates)
+            ]
+            .align_y(Alignment::End)
+            .spacing(9)
+            .wrap(),
+            bar.wrap()
         ]
-        .spacing(8);
+        .spacing(10);
         if let Some(options) = options {
-            panel = panel.push(options);
+            filters = filters.push(options);
         }
-        panel.into()
+        if has_selection {
+            filters = filters.push(picked.wrap());
+        }
+        container(filters)
+            .padding([12, 15])
+            .width(Length::Fill)
+            .style(design::panel_surface)
+            .into()
     }
 }
