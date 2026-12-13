@@ -369,8 +369,18 @@ pub fn report(
             return fail("Balance measures can be grouped by date or account.");
         }
         let mut insert = |label: &str, date| {
-            let selected =
-                |id: &str| account_selected(filter, id) && (group != "account" || id == label);
+            let is_debt_account = |id: &str| {
+                ledger
+                    .accounts
+                    .iter()
+                    .find(|a| a.id == id)
+                    .is_some_and(|a| matches!(a.kind.as_str(), "card" | "loan"))
+            };
+            let selected = |id: &str| {
+                account_selected(filter, id)
+                    && (group != "account" || id == label)
+                    && (measure != "debt" || is_debt_account(id))
+            };
             let accounts = ledger.accounts.iter().filter(|a| selected(&a.id));
             let value = match measure {
                 "net worth"
@@ -381,7 +391,6 @@ pub fn report(
                     net_worth(ledger, date)
                 }
                 "debt" => accounts
-                    .filter(|a| matches!(a.kind.as_str(), "card" | "loan"))
                     .map(|a| -balance(ledger, &a.id, Some(date)).min(0))
                     .sum(),
                 _ => accounts.map(|a| balance(ledger, &a.id, Some(date))).sum(),
@@ -410,11 +419,10 @@ pub fn report(
                     .unwrap_or(actual_end),
             );
         if group == "account" {
-            for account in ledger
-                .accounts
-                .iter()
-                .filter(|a| account_selected(filter, &a.id))
-            {
+            for account in ledger.accounts.iter().filter(|a| {
+                account_selected(filter, &a.id)
+                    && (measure != "debt" || matches!(a.kind.as_str(), "card" | "loan"))
+            }) {
                 insert(&account.id, actual_end);
             }
         } else if group == "day" || group == "month" {

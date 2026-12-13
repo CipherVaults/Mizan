@@ -61,8 +61,8 @@ fn main() -> iced::Result {
         .subscription(App::subscription)
         .default_font(design::REGULAR)
         .window(iced::window::Settings {
-            size: (1320.0, 940.0).into(),
-            min_size: Some((1040.0, 720.0).into()),
+            size: (1200.0, 760.0).into(),
+            min_size: Some((920.0, 580.0).into()),
             icon: design::window_icon(),
             ..iced::window::Settings::default()
         });
@@ -163,6 +163,49 @@ fn activity_amount(entry: &Entry) -> i64 {
     }
 }
 
+fn format_currency(currency: &str, amount: i64) -> String {
+    let absolute = amount.unsigned_abs();
+    let digits = (absolute / 100).to_string();
+    let mut grouped = String::new();
+    for (i, digit) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            grouped.push(',');
+        }
+        grouped.push(digit);
+    }
+    let sign = if amount < 0 { "−" } else { "" };
+    format!("{sign}{currency} {grouped}.{:02}", absolute % 100)
+}
+
+fn entry_category_meta(ledger: &Ledger, entry: &Entry) -> String {
+    let base = match entry.kind.as_str() {
+        "transfer" => "Transfer".into(),
+        "refund" => {
+            let orig_category = entry
+                .original
+                .as_deref()
+                .and_then(|id| ledger.transactions.iter().find(|other| other.id == id))
+                .and_then(|original| original.category.as_deref())
+                .filter(|id| !id.is_empty())
+                .map(|id| label_for(ledger, id));
+            match orig_category {
+                Some(name) => format!("{name} · Refund"),
+                None => "Refund".into(),
+            }
+        }
+        _ => entry
+            .category
+            .as_deref()
+            .filter(|id| !id.is_empty())
+            .map_or_else(|| "Uncategorized".into(), |id| label_for(ledger, id)),
+    };
+    if entry.parts.is_some() {
+        format!("{base} · Split")
+    } else {
+        base
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Page {
     Overview,
@@ -192,11 +235,18 @@ impl Page {
 struct Choice {
     value: String,
     label: String,
+    max_chars: Option<usize>,
 }
 impl fmt::Display for Choice {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.label.fmt(f)
+        f.write_str(&design::truncate(&self.label, self.max_chars.unwrap_or(24)))
     }
+}
+fn limit_choices(mut items: Vec<Choice>, max_chars: usize) -> Vec<Choice> {
+    for item in &mut items {
+        item.max_chars = Some(max_chars);
+    }
+    items
 }
 fn choices(values: &[&str]) -> Vec<Choice> {
     values
@@ -222,6 +272,7 @@ fn choices(values: &[&str]) -> Vec<Choice> {
                     })
                 }
             },
+            max_chars: None,
         })
         .collect()
 }
@@ -335,7 +386,7 @@ enum Message {
     WriteMonth(String, &'static str),
     Written(std::result::Result<Option<PathBuf>, String>),
     MergeChoice(usize, bool),
-    ReportDrill(Cell, String),
+    ReportDrill(String, Cell, String),
     OpenDrillActivity,
     SelectReportPoint(String, ReportPoint),
     ClearReportPoint,
@@ -361,6 +412,8 @@ enum Message {
     ClearReportDates,
     SpendingMode(&'static str),
     Escape,
+    FocusNext,
+    FocusPrevious,
     Settings(&'static str, String),
 }
 enum Pending {
@@ -381,6 +434,7 @@ struct App {
     period: NaiveDate,
     page: Page,
     notice: String,
+    notice_is_error: bool,
     form: Option<Form>,
     entry_draft: Option<Form>,
     search: String,
@@ -394,7 +448,7 @@ struct App {
     report: String,
     report_state: ReportState,
     report_detail: Option<(i64, String, bool)>,
-    report_drawer: Option<(Cell, String)>,
+    report_drawer: Option<(String, Cell, String)>,
     deletion: Option<(&'static str, String)>,
     undo: Option<(Ledger, String)>,
     highlighted: Option<String>,
@@ -409,15 +463,16 @@ impl App {
     }
 
     fn from_store(result: Result<(Store, Ledger)>) -> Self {
-        let (store, ledger, mut notice) = match result {
-            Ok((store, ledger)) => (Some(store), Some(ledger), String::new()),
-            Err(error) => (None, None, error),
+        let (store, ledger, mut notice, mut notice_is_error) = match result {
+            Ok((store, ledger)) => (Some(store), Some(ledger), String::new(), false),
+            Err(error) => (None, None, error, true),
         };
         let lock = store.as_ref().map(Store::app_lock).transpose();
         let lock_enabled = match lock {
             Ok(lock) => lock.flatten().is_some(),
             Err(error) => {
                 notice = format!("App lock could not be loaded. {error}");
+                notice_is_error = true;
                 true
             }
         };
@@ -441,6 +496,7 @@ impl App {
             personal,
             period,
             notice,
+            notice_is_error,
             page: Page::Overview,
             form: None,
             entry_draft: None,
@@ -478,9 +534,112 @@ impl App {
             keyboard::Key::Named(keyboard::key::Named::Enter) if modifiers.control() => {
                 Some(Message::SaveOpenForm)
             }
+            keyboard::Key::Named(keyboard::key::Named::Tab)
+                if !modifiers.control() && !modifiers.alt() && !modifiers.logo() =>
+            {
+                Some(if modifiers.shift() {
+                    Message::FocusPrevious
+                } else {
+                    Message::FocusNext
+                })
+            }
             keyboard::Key::Named(keyboard::key::Named::Escape) => Some(Message::Escape),
             _ => None,
         })
+    }
+    pub(crate) fn clear_notice(&mut self) {
+        self.notice.clear();
+        self.notice_is_error = false;
+    }
+    pub(crate) fn set_notice(&mut self, message: impl Into<String>) {
+        self.notice = message.into();
+        self.notice_is_error = false;
+    }
+    fn set_error(&mut self, message: impl Into<String>) {
+        self.notice = message.into();
+        self.notice_is_error = true;
+    }
+    fn focus_open_form(&self) -> Task<Message> {
+        let Some(form) = &self.form else {
+            return Task::none();
+        };
+        let target = match form.kind {
+            "Entry" => "entry amount",
+            "Find an entry" => "global search",
+            "View entry" | "Confirm restore" | "Confirm merge" | "Choose worksheet"
+            | "Import statement" => return Task::none(),
+            "Open link" => "form:link",
+            "Encrypted backup" | "Restore backup" | "Merge backup" | "Set password" => {
+                "form:password"
+            }
+            "Change password" | "Turn off App lock" => "form:current password",
+            "Budget" | "Contribution" | "Valuation" | "Savings goal seek" => "form:amount",
+            "Confirm schedule" | "Reconcile" | "Month close" => "form:date",
+            "Review note" => "form:note",
+            _ => "form:name",
+        };
+        text_input::focus(text_input::Id::new(target))
+    }
+    fn open_modal_task(&self) -> Task<Message> {
+        let scroll = scrollable::snap_to(
+            scrollable::Id::new("modal scroll"),
+            scrollable::RelativeOffset::START,
+        );
+        Task::batch([scroll, self.focus_open_form()])
+    }
+    fn reset_page_scroll() -> Task<Message> {
+        scrollable::snap_to(
+            scrollable::Id::new("page scroll"),
+            scrollable::RelativeOffset::START,
+        )
+    }
+    fn refresh_report_drawer(&mut self) {
+        let Some(ledger) = self.ledger.as_ref() else {
+            return;
+        };
+        let Some((tile_id, cell, _)) = self.report_drawer.as_mut() else {
+            return;
+        };
+        let tile = ledger
+            .reports
+            .iter()
+            .find(|r| r.id == self.report)
+            .and_then(|r| r.tiles.iter().find(|t| t.id == *tile_id).cloned())
+            .or_else(|| {
+                reporting::built_in(&self.report)
+                    .into_iter()
+                    .find(|t| t.id == *tile_id)
+            });
+        if let Some(tile) = tile {
+            let mut filter = self.report_state.filter.clone();
+            if self.report_state.source.as_deref() == Some(tile_id.as_str()) {
+                filter.point = None;
+            }
+            if let Ok(cells) = report(
+                ledger,
+                &filter,
+                &tile.measure,
+                &tile.group,
+                &tile.column,
+                today(),
+            ) {
+                if let Some(updated) = cells
+                    .into_iter()
+                    .find(|c| c.row == cell.row && c.column == cell.column)
+                {
+                    *cell = updated;
+                } else {
+                    cell.amount = 0;
+                    cell.ids.clear();
+                }
+                return;
+            }
+        }
+        cell.ids
+            .retain(|id| ledger.transactions.iter().any(|entry| entry.id == *id));
+        if cell.ids.is_empty() {
+            cell.amount = 0;
+        }
     }
     fn commit(&mut self, next: Ledger, message: &str) -> Result<()> {
         if self.personal.is_some() {
@@ -492,9 +651,10 @@ impl App {
                 .save(&next)?;
         }
         self.ledger = Some(next);
-        self.notice = message.into();
+        self.set_notice(message);
         self.undo = None;
         self.highlighted = None;
+        self.refresh_report_drawer();
         Ok(())
     }
     fn new_form(&mut self, kind: &'static str) {
@@ -558,14 +718,14 @@ impl App {
             form.set("report", &self.report);
         }
         self.form = Some(form);
-        self.notice.clear();
+        self.clear_notice();
     }
     fn handle(&mut self, message: Message) -> Result<Task<Message>> {
         if self.locked {
             match message {
                 Message::UnlockInput(value) => {
                     self.lock_password = value;
-                    self.notice.clear();
+                    self.clear_notice();
                 }
                 Message::Unlock => {
                     let store = self
@@ -580,7 +740,10 @@ impl App {
                         return fail("Incorrect password. Try again.");
                     }
                     self.locked = false;
-                    self.notice.clear();
+                    self.clear_notice();
+                }
+                Message::FocusNext | Message::FocusPrevious => {
+                    return Ok(text_input::focus(text_input::Id::new("unlock password")));
                 }
                 _ => (),
             }
@@ -588,6 +751,8 @@ impl App {
         }
         match message {
             Message::UnlockInput(_) | Message::Unlock => (),
+            Message::FocusNext => return Ok(iced::widget::focus_next()),
+            Message::FocusPrevious => return Ok(iced::widget::focus_previous()),
             Message::LockNow => {
                 if self
                     .store
@@ -602,8 +767,9 @@ impl App {
                     self.entry_draft = None;
                     self.pending = None;
                     self.deletion = None;
+                    self.report_drawer = None;
                     self.undo = None;
-                    self.notice.clear();
+                    self.clear_notice();
                     return Ok(text_input::focus(text_input::Id::new("unlock password")));
                 }
                 self.lock_enabled = false;
@@ -611,13 +777,18 @@ impl App {
             Message::Find
                 if self.page == Page::Transactions
                     && self.form.is_none()
-                    && self.deletion.is_none() =>
+                    && self.deletion.is_none()
+                    && self.report_drawer.is_none() =>
             {
                 return Ok(text_input::focus(text_input::Id::new("activity search")));
             }
-            Message::Find if self.form.is_none() && self.deletion.is_none() => {
+            Message::Find
+                if self.form.is_none()
+                    && self.deletion.is_none()
+                    && self.report_drawer.is_none() =>
+            {
                 self.new_form("Find an entry");
-                return Ok(text_input::focus(text_input::Id::new("global search")));
+                return Ok(self.open_modal_task());
             }
             Message::Find => (),
             Message::UndoEntry => {
@@ -631,6 +802,7 @@ impl App {
                 self.report_state.date(0, String::new());
                 self.report_state.date(1, String::new());
                 self.report_state.apply_dates()?;
+                self.report_state.clear_point();
             }
             Message::Go(page) => {
                 self.page = page;
@@ -641,7 +813,8 @@ impl App {
                 self.selection = None;
                 self.report_detail = None;
                 self.report_drawer = None;
-                self.notice.clear();
+                self.clear_notice();
+                return Ok(Self::reset_page_scroll());
             }
             Message::Period(step) => {
                 let months = Months::new(step.unsigned_abs());
@@ -678,7 +851,9 @@ impl App {
                 self.page = Page::Transactions;
                 self.search.clear();
                 self.selection = None;
+                self.report_detail = None;
                 self.sync_dates();
+                return Ok(Self::reset_page_scroll());
             }
             Message::OpenPersonal => {
                 if let Some(ledger) = self.personal.as_ref() {
@@ -688,32 +863,51 @@ impl App {
                         .save(ledger)?;
                     self.ledger = self.personal.take();
                     self.reset_view();
+                    return Ok(Self::reset_page_scroll());
                 }
             }
             Message::OpenSample => {
                 if self.personal.is_none() {
                     self.personal = self.ledger.replace(sample_ledger()?);
                     self.reset_view();
+                    return Ok(Self::reset_page_scroll());
                 }
             }
             Message::New(kind) => {
                 self.new_form(kind);
-                if kind == "Find an entry" {
-                    return Ok(text_input::focus(text_input::Id::new("global search")));
-                }
-                if kind == "Entry" && self.form.is_some() {
-                    return Ok(text_input::focus(text_input::Id::new("entry amount")));
-                }
+                return Ok(self.open_modal_task());
             }
-            Message::Shortcut if self.form.is_none() => return self.handle(Message::New("Entry")),
+            Message::Shortcut
+                if self.form.is_none()
+                    && self.deletion.is_none()
+                    && self.report_drawer.is_none() =>
+            {
+                return self.handle(Message::New("Entry"))
+            }
             Message::Shortcut => (),
             Message::SaveOpenForm
+                if self.deletion.is_none()
+                    && self
+                        .form
+                        .as_ref()
+                        .is_some_and(|form| !matches!(form.kind, "View entry" | "Find an entry")) =>
+            {
                 if self
                     .form
                     .as_ref()
-                    .is_some_and(|form| matches!(form.kind, "Entry" | "Open link")) =>
-            {
-                self.save_with_undo()?
+                    .is_some_and(|form| form.kind == "Encrypted backup")
+                {
+                    return self.write("Encrypted backup");
+                }
+                let previous_kind = self.form.as_ref().map(|form| form.kind);
+                self.save_with_undo()?;
+                if self
+                    .form
+                    .as_ref()
+                    .is_some_and(|form| Some(form.kind) != previous_kind)
+                {
+                    return Ok(self.open_modal_task());
+                }
             }
             Message::SaveOpenForm => (),
             Message::Escape if self.form.is_some() || self.deletion.is_some() => {
@@ -722,7 +916,10 @@ impl App {
             Message::Escape if self.report_detail.is_some() => {
                 return self.handle(Message::BackToReport)
             }
-            Message::Escape if self.report_drawer.is_some() => self.report_drawer = None,
+            Message::Escape if self.report_drawer.is_some() => {
+                self.report_drawer = None;
+                self.clear_notice();
+            }
             Message::Escape if self.page == Page::Reports => self.report_state.open_slicer = None,
             Message::Escape => (),
             Message::Search(value) => {
@@ -743,6 +940,7 @@ impl App {
                 "account" => self.filter.account = value,
                 "category" => self.filter.category = value,
                 "project" => self.filter.project = value,
+                "kind" => self.filter.kind = value,
                 _ => (),
             },
             Message::ClearActivityFilters => {
@@ -760,7 +958,7 @@ impl App {
             Message::Scenario(scenario) => self.scenario = scenario,
             Message::OpenReleases => {
                 open_releases()?;
-                self.notice = "Opened the official GitHub releases page.".into();
+                self.set_notice("Opened the official GitHub releases page.");
             }
             Message::NewEntryCategory => {
                 self.entry_draft = self.form.take();
@@ -768,6 +966,7 @@ impl App {
                 if let (Some(form), Some(entry)) = (&mut self.form, &self.entry_draft) {
                     form.set("type", entry.get("type"));
                 }
+                return Ok(self.open_modal_task());
             }
             Message::Favorite(id) => {
                 let ledger = self.ledger.as_ref().ok_or("No ledger is open.")?;
@@ -779,6 +978,8 @@ impl App {
                 let mut form = entry_form(entry, &ledger.settings.currency, self::id());
                 form.set("date", today().to_string());
                 self.form = Some(form);
+                self.clear_notice();
+                return Ok(self.open_modal_task());
             }
             Message::EditCategory(id) => {
                 let ledger = self.ledger.as_ref().unwrap();
@@ -792,6 +993,8 @@ impl App {
                 form.set("type", &category.kind);
                 form.set("archived", category.archived.to_string());
                 self.form = Some(form);
+                self.clear_notice();
+                return Ok(self.open_modal_task());
             }
             Message::MoveCategory(id, direction) => {
                 let mut next = self.ledger.as_ref().unwrap().clone();
@@ -856,16 +1059,25 @@ impl App {
                 }
             }
             Message::Cancel => {
-                if self.form.is_none() {
+                if self.form.is_none() && self.deletion.is_none() {
                     self.report_drawer = None;
                 }
                 self.form = self.entry_draft.take();
                 self.pending = None;
                 self.deletion = None;
-                self.notice.clear();
+                self.clear_notice();
+                if self.form.is_some() {
+                    return Ok(self.open_modal_task());
+                }
             }
-            Message::EditEntry(entry_id) => self.edit_entry(&entry_id)?,
-            Message::EditRecord(kind, id) => self.edit_record(kind, id)?,
+            Message::EditEntry(entry_id) => {
+                self.edit_entry(&entry_id)?;
+                return Ok(self.open_modal_task());
+            }
+            Message::EditRecord(kind, id) => {
+                self.edit_record(kind, id)?;
+                return Ok(self.open_modal_task());
+            }
             Message::PayDebt(to) => {
                 self.new_form("Entry");
                 let ledger = self.ledger.as_ref().unwrap();
@@ -880,8 +1092,19 @@ impl App {
                     form.set("to", &to);
                     form.set("name", format!("Payment · {}", label_for(ledger, &to)));
                 }
+                return Ok(self.open_modal_task());
             }
-            Message::Save => self.save_with_undo()?,
+            Message::Save => {
+                let previous_kind = self.form.as_ref().map(|form| form.kind);
+                self.save_with_undo()?;
+                if self
+                    .form
+                    .as_ref()
+                    .is_some_and(|form| Some(form.kind) != previous_kind)
+                {
+                    return Ok(self.open_modal_task());
+                }
+            }
             Message::OpenFile("Statement") => {
                 return Ok(Task::perform(pick_statement(), Message::StatementFile));
             }
@@ -898,6 +1121,7 @@ impl App {
                         self.pending = Some(Pending::Csv(csv, headers));
                         self.new_form("Map statement");
                     }
+                    return Ok(self.open_modal_task());
                 }
             }
             Message::OpenFile(kind) => {
@@ -912,6 +1136,7 @@ impl App {
                 if let Some(content) = result? {
                     self.pending = Some(Pending::Backup(content));
                     self.new_form(kind);
+                    return Ok(self.open_modal_task());
                 }
             }
             Message::Write(kind) => return self.write(kind),
@@ -921,7 +1146,7 @@ impl App {
             }
             Message::Written(result) => {
                 if let Some(path) = result? {
-                    self.notice = format!("Saved {}", path.display());
+                    self.set_notice(format!("Saved {}", path.display()));
                     self.form = None;
                 }
             }
@@ -932,21 +1157,27 @@ impl App {
                     }
                 }
             }
-            Message::ReportDrill(cell, title) => self.report_drawer = Some((cell, title)),
+            Message::ReportDrill(tile_id, cell, title) => {
+                self.report_drawer = Some((tile_id, cell, title));
+                self.clear_notice();
+                return Ok(self.open_modal_task());
+            }
             Message::OpenDrillActivity => {
-                if let Some((cell, title)) = self.report_drawer.take() {
+                if let Some((_, cell, title)) = self.report_drawer.take() {
                     self.page = Page::Transactions;
                     self.search.clear();
                     self.filter = Filter::default();
                     self.sync_dates();
                     self.selection = Some(cell.ids.into_iter().collect());
                     self.report_detail = Some((cell.amount, title, cell.percentage));
+                    return Ok(Self::reset_page_scroll());
                 }
             }
             Message::BackToReport => {
                 self.page = Page::Reports;
                 self.selection = None;
                 self.report_detail = None;
+                return Ok(Self::reset_page_scroll());
             }
             Message::OpenSlicer(key) => {
                 self.report_state.open_slicer = if self.report_state.open_slicer == Some(key) {
@@ -969,13 +1200,13 @@ impl App {
             Message::ApplyReportDates => {
                 self.report_state.apply_dates()?;
                 self.report_state.clear_point();
-                self.notice.clear();
+                self.clear_notice();
             }
             Message::SelectReportPoint(source, point) => self.report_state.select(source, point),
             Message::ClearReportPoint => self.report_state.clear_point(),
             Message::ClearReport => {
                 self.report_state = ReportState::new(Filter::default());
-                self.notice.clear();
+                self.clear_notice();
             }
             Message::CopyReportLink => {
                 return self.copy_link(LocalTarget::Report(ReportView {
@@ -1034,6 +1265,8 @@ impl App {
                 }
                 form.set("width", tile.width.clamp(1, 2).to_string());
                 self.form = Some(form);
+                self.clear_notice();
+                return Ok(self.open_modal_task());
             }
             Message::MoveTile(id, direction) => {
                 let mut next = self.ledger.as_ref().unwrap().clone();
@@ -1075,7 +1308,11 @@ impl App {
                     selected.insert(index, category);
                 }
             }
-            Message::Delete(section, id) => self.deletion = Some((section, id)),
+            Message::Delete(section, id) => {
+                self.deletion = Some((section, id));
+                self.clear_notice();
+                return Ok(self.open_modal_task());
+            }
             Message::ConfirmDelete => {
                 if let Some((section, id)) = self.deletion.clone() {
                     let mut next = self.ledger.as_ref().unwrap().clone();
@@ -1141,8 +1378,12 @@ impl App {
         match self.handle(message) {
             Ok(task) => task,
             Err(err) => {
-                self.notice = err;
-                Task::none()
+                self.set_error(err);
+                if self.locked {
+                    text_input::focus(text_input::Id::new("unlock password"))
+                } else {
+                    Task::none()
+                }
             }
         }
     }
@@ -1152,7 +1393,7 @@ impl App {
             .as_ref()
             .ok_or("Mizan could not open the database.")?
             .put_link(&token, self.personal.is_none(), &target)?;
-        self.notice = "Local link copied.".into();
+        self.set_notice("Local link copied.");
         Ok(iced::clipboard::write(format!("mizan://local/{token}")))
     }
 
@@ -1193,7 +1434,7 @@ impl App {
                 self.form = None;
             }
         }
-        self.notice.clear();
+        self.clear_notice();
         Ok(())
     }
     fn edit_entry(&mut self, id: &str) -> Result<()> {
@@ -1209,7 +1450,7 @@ impl App {
             form.set("locked reason", reason);
         }
         self.form = Some(form);
-        self.notice.clear();
+        self.clear_notice();
         Ok(())
     }
     fn edit_record(&mut self, kind: &'static str, id: String) -> Result<()> {
@@ -1279,6 +1520,7 @@ impl App {
             _ => return fail("Unknown record type."),
         }
         self.form = Some(form);
+        self.clear_notice();
         Ok(())
     }
     fn save_form(&mut self) -> Result<()> {
@@ -1299,12 +1541,12 @@ impl App {
                 form.date("date")?,
                 form.date("new date")?,
             )?;
-            self.notice = format!(
+            self.set_notice(format!(
                 "{} per month · {} payments · last payment {}",
                 self.money(plan.monthly),
                 plan.payments,
                 plan.last
-            );
+            ));
             return Ok(());
         }
         if form.kind == "Choose worksheet" {
@@ -1884,7 +2126,7 @@ impl App {
                     next = merge(&next, incoming, &choices)?;
                 }
             }
-            "Encrypted backup" => return fail("Use Download to create the backup."),
+            "Encrypted backup" => return fail("Use Save backup to create the backup."),
             _ => return fail("Unknown form."),
         }
         if form.kind == "Confirm restore" && self.personal.is_some() {
@@ -1895,7 +2137,7 @@ impl App {
             self.personal = None;
             self.ledger = Some(next);
             self.reset_view();
-            self.notice = "Backup restored.".into();
+            self.set_notice("Backup restored.");
             return Ok(());
         }
         self.commit(next, "Saved.")?;
@@ -1929,8 +2171,13 @@ impl App {
             .as_ref()
             .map(|f| f.get("confirm").to_owned())
             .unwrap_or_default();
-        if kind == "Encrypted backup" && password != confirmation {
-            return fail("The passwords must match.");
+        if kind == "Encrypted backup" {
+            if password != confirmation {
+                return fail("The passwords must match.");
+            }
+            if password.chars().count() < 12 {
+                return fail("Use a password of at least 12 characters.");
+            }
         }
         let content = move || match kind {
             "Encrypted backup" => {
@@ -2000,28 +2247,14 @@ impl App {
         if let Some(ledger) = &self.ledger {
             self.report_state = ReportState::defaults(ledger);
         }
-        self.notice.clear();
+        self.clear_notice();
     }
     fn money(&self, amount: i64) -> String {
         let settings = &self.ledger.as_ref().unwrap().settings;
         if settings.hide {
             return "••••".into();
         }
-        let absolute = amount.unsigned_abs();
-        let digits = (absolute / 100).to_string();
-        let mut grouped = String::new();
-        for (i, digit) in digits.chars().enumerate() {
-            if i > 0 && (digits.len() - i) % 3 == 0 {
-                grouped.push(',');
-            }
-            grouped.push(digit);
-        }
-        let sign = if amount < 0 { "−" } else { "" };
-        format!(
-            "{sign}{} {grouped}.{:02}",
-            settings.currency,
-            absolute % 100
-        )
+        format_currency(&settings.currency, amount)
     }
     fn view(&self) -> Element<'_, Message> {
         let p = self.palette();
@@ -2042,12 +2275,7 @@ impl App {
         ]
         .spacing(10)
         .align_y(Alignment::Center);
-        let rail = column![
-            container(brand).padding([4, 4]),
-            design::divider(p.rail_line),
-        ]
-        .spacing(12);
-        let rail = [
+        let nav_items = [
             (Page::Overview, "home"),
             (Page::Transactions, "activity"),
             (Page::Accounts, "wallet"),
@@ -2057,8 +2285,8 @@ impl App {
             (Page::Planning, "forecast"),
         ]
         .into_iter()
-        .fold(rail, |rail, (page, glyph)| {
-            rail.push(design::nav(
+        .fold(column![].spacing(4), |items, (page, glyph)| {
+            items.push(design::nav(
                 page.label(),
                 glyph,
                 self.page == page,
@@ -2066,27 +2294,34 @@ impl App {
                 p,
             ))
         });
-        let rail = rail
-            .push(Space::with_height(Length::Fill))
-            .push(design::divider(p.rail_line))
-            .push(design::nav(
+        let rail = column![
+            container(brand).padding([4, 4]),
+            design::divider(p.rail_line),
+            scrollable(nav_items)
+                .height(Length::Fill)
+                .width(Length::Fill)
+                .direction(scrollable::Direction::Vertical(
+                    scrollable::Scrollbar::new().width(4).scroller_width(4),
+                )),
+            design::divider(p.rail_line),
+            design::nav(
                 "Settings",
                 "settings",
                 self.page == Page::Data,
                 Message::Go(Page::Data),
                 p,
-            ))
-            .push(
-                container(
-                    row![
-                        design::icon("lock", 14., p.rail_text),
-                        text("Stored on this device").size(12).color(p.rail_text)
-                    ]
-                    .spacing(8)
-                    .align_y(Alignment::Center),
-                )
-                .padding([4, 8]),
-            );
+            ),
+            container(
+                row![
+                    design::icon("lock", 14., p.rail_text),
+                    text("Stored on this device").size(12).color(p.rail_text)
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+            )
+            .padding([4, 8]),
+        ]
+        .spacing(12);
         let content = match self.page {
             Page::Overview => self.overview(ledger, false),
             Page::Insights => self.overview(ledger, true),
@@ -2145,9 +2380,14 @@ impl App {
             .padding([11, 26])
             .width(Length::Fill)
             .style(move |_| design::box_style(p.paper, p.border, 0.));
-        if self.form.is_none() && !self.notice.is_empty() {
+        if self.form.is_none()
+            && self.deletion.is_none()
+            && self.report_drawer.is_none()
+            && !self.notice.is_empty()
+        {
             let mut feedback = row![text(&self.notice)
                 .font(design::SEMIBOLD)
+                .color(if self.notice_is_error { p.danger } else { p.ink })
                 .width(Length::Fill)]
             .spacing(9)
             .align_y(Alignment::Center);
@@ -2164,6 +2404,7 @@ impl App {
         let body = column![
             header,
             scrollable(container(page.push(content)).padding([22, 26]))
+                .id(scrollable::Id::new("page scroll"))
                 .height(Length::Fill)
                 .direction(scrollable::Direction::Vertical(
                     scrollable::Scrollbar::new().width(4).scroller_width(4)
@@ -2172,131 +2413,161 @@ impl App {
         let base = row![
             container(rail)
                 .padding([14, 12])
-                .width(174)
+                .width(216)
                 .height(Length::Fill)
                 .style(move |_| design::box_style(p.rail, Color::TRANSPARENT, 0.)),
             body.width(Length::Fill).height(Length::Fill),
         ];
-        let entry_drawer = self
-            .form
-            .as_ref()
-            .filter(|form| matches!(form.kind, "Entry" | "View entry") && self.deletion.is_none());
-        let modal = if let Some((section, id)) = &self.deletion {
-            let transaction = (*section == "transactions")
-                .then(|| ledger.transactions.iter().find(|entry| &entry.id == id))
-                .flatten();
-            let title = if transaction.is_some() {
-                "Delete this entry?"
-            } else {
-                "Remove this record?"
-            };
-            let label = if transaction.is_some() {
-                "Delete entry"
-            } else {
-                "Remove"
-            };
-            let mut dialog = column![design::section(title)].spacing(11);
-            if let Some(entry) = transaction {
-                dialog = dialog.push(text(&entry.name).font(design::SEMIBOLD));
-                if ledger
-                    .transactions
-                    .iter()
-                    .any(|other| other.original.as_deref() == Some(&entry.id))
-                {
-                    dialog = dialog.push(
-                        text("Deleting this entry also deletes its linked refunds.").color(p.muted),
-                    );
-                }
-            }
-            Some(
-                dialog
-                    .push(
-                        row![
-                            Space::with_width(Length::Fill),
-                            design::glyph_button("close", "Cancel", false)
-                                .on_press(Message::Cancel),
-                            design::primary(label).on_press(Message::ConfirmDelete),
-                        ]
-                        .spacing(12),
-                    )
-                    .into(),
-            )
-        } else {
-            self.form
-                .as_ref()
-                .map(|form| self.form_view(ledger, form))
-                .or_else(|| {
-                    self.report_drawer
-                        .as_ref()
-                        .map(|(cell, title)| self.report_entries_drawer(ledger, cell, title))
-                })
-        };
-        if let Some(content) = modal {
-            let drawer = self.report_drawer.is_some() || entry_drawer.is_some();
-            let entry_exists = entry_drawer
-                .is_some_and(|form| ledger.transactions.iter().any(|entry| entry.id == form.id));
-            let mut dialog = column![].spacing(12);
-            if let Some(form) = entry_drawer {
-                let title = match (form.kind, entry_exists) {
-                    ("View entry", _) => "Entry details",
-                    (_, true) => "Edit entry",
-                    _ => "New entry",
+        let modal: Option<(Element<'_, Message>, Element<'_, Message>, Option<Element<'_, Message>>, bool)> =
+            if let Some((section, id)) = &self.deletion {
+                let transaction = (*section == "transactions")
+                    .then(|| ledger.transactions.iter().find(|entry| &entry.id == id))
+                    .flatten();
+                let title = if transaction.is_some() {
+                    "Delete this entry?"
+                } else {
+                    "Remove this record?"
                 };
-                let mut heading = row![design::section(title).size(28).width(Length::Fill)]
-                    .spacing(8)
-                    .align_y(Alignment::Center);
-                if entry_exists {
-                    heading = heading.push(
-                        design::text_action("link", "Copy link")
-                            .on_press(Message::CopyEntryLink(form.id.clone())),
+                let label = if transaction.is_some() {
+                    "Delete entry"
+                } else {
+                    "Remove"
+                };
+                let header = column![
+                    row![
+                        design::section(title).size(26).width(Length::Fill),
+                        design::glyph_button("close", "Close", false).on_press(Message::Cancel),
+                    ]
+                    .spacing(12)
+                    .align_y(Alignment::Center),
+                    design::divider(p.border),
+                ]
+                .spacing(12)
+                .into();
+                let mut dialog = column![].spacing(10);
+                if let Some(entry) = transaction {
+                    dialog = dialog.push(text(&entry.name).font(design::SEMIBOLD));
+                    if ledger
+                        .transactions
+                        .iter()
+                        .any(|other| other.original.as_deref() == Some(&entry.id))
+                    {
+                        dialog = dialog.push(
+                            text("Deleting this entry also deletes its linked refunds.")
+                                .color(p.muted),
+                        );
+                    }
+                } else {
+                    dialog = dialog.push(
+                        text("This removes the selected record from your ledger.").color(p.muted),
                     );
                 }
-                dialog = dialog
-                    .push(
+                let actions = row![
+                    Space::with_width(Length::Fill),
+                    design::glyph_button("close", "Cancel", false).on_press(Message::Cancel),
+                    design::primary(label).on_press(Message::ConfirmDelete),
+                ]
+                .spacing(12)
+                .align_y(Alignment::Center)
+                .into();
+                Some((header, dialog.into(), Some(actions), false))
+            } else if let Some(form) = &self.form {
+                let is_entry_drawer = matches!(form.kind, "Entry" | "View entry");
+                if is_entry_drawer {
+                    let entry_exists = ledger.transactions.iter().any(|entry| entry.id == form.id);
+                    let title = match (form.kind, entry_exists) {
+                        ("View entry", _) => "Entry details",
+                        (_, true) => "Edit entry",
+                        _ => "New entry",
+                    };
+                    let mut heading = row![design::section(title).size(28).width(Length::Fill)]
+                        .spacing(8)
+                        .align_y(Alignment::Center);
+                    if entry_exists {
+                        heading = heading.push(
+                            design::text_action("link", "Copy link")
+                                .on_press(Message::CopyEntryLink(form.id.clone())),
+                        );
+                    }
+                    let header = column![
                         heading.push(
                             design::secondary(design::icon("close", 18., p.ink))
                                 .on_press(Message::Cancel),
                         ),
-                    )
-                    .push(design::divider(p.border));
-            }
-            dialog = dialog.push(
-                scrollable(container(content).padding(if entry_drawer.is_some() {
-                    iced::Padding::ZERO.left(2).right(10)
+                        design::divider(p.border),
+                    ]
+                    .spacing(12)
+                    .into();
+                    let (_, body, _) = self.form_view(ledger, form);
+                    let actions = (form.kind == "Entry").then(|| {
+                        row![
+                            Space::with_width(Length::Fill),
+                            design::glyph_button("close", "Cancel", false)
+                                .on_press(Message::Cancel),
+                            design::primary_glyph(
+                                "check",
+                                if entry_exists {
+                                    "Save changes"
+                                } else {
+                                    "Save entry"
+                                }
+                            )
+                            .on_press(Message::Save),
+                        ]
+                        .spacing(10)
+                        .align_y(Alignment::Center)
+                        .into()
+                    });
+                    Some((header, body, actions, true))
                 } else {
-                    [0, 6].into()
-                }))
-                .height(if entry_drawer.is_some() {
-                    Length::Fill
-                } else {
-                    Length::Shrink
-                })
+                    let (header, body, actions) = self.form_view(ledger, form);
+                    Some((header, body, actions, false))
+                }
+            } else if let Some((_, cell, title)) = &self.report_drawer {
+                let (header, body) = self.report_entries_drawer(ledger, cell, title);
+                Some((header, body, None, true))
+            } else {
+                None
+            };
+        let base = design::inert(base, modal.is_some());
+        if let Some((header, body, actions, drawer)) = modal {
+            let body_padding: iced::Padding = if drawer {
+                iced::Padding::ZERO.left(2).right(10)
+            } else {
+                iced::Padding::ZERO.left(2).right(10)
+            };
+            let body_scroll = scrollable(container(body).padding(body_padding).width(Length::Fill))
+                .id(scrollable::Id::new("modal scroll"))
+                .height(if drawer { Length::Fill } else { Length::Shrink })
+                .width(Length::Fill)
                 .direction(scrollable::Direction::Vertical(
                     scrollable::Scrollbar::new().width(4).scroller_width(4),
-                )),
-            );
+                ));
+            let mut footer = column![].spacing(10).width(Length::Fill);
+            let mut has_footer = false;
             if !self.notice.is_empty() {
-                dialog = dialog.push(text(&self.notice).size(15).color(p.accent));
-            }
-            if entry_drawer.is_some_and(|form| form.kind == "Entry") {
-                dialog = dialog.push(design::divider(p.border)).push(
-                    row![
-                        Space::with_width(Length::Fill),
-                        design::glyph_button("close", "Cancel", false).on_press(Message::Cancel),
-                        design::primary_glyph(
-                            "check",
-                            if entry_exists {
-                                "Save changes"
-                            } else {
-                                "Save entry"
-                            }
-                        )
-                        .on_press(Message::Save),
-                    ]
-                    .spacing(10)
-                    .align_y(Alignment::Center),
+                has_footer = true;
+                footer = footer.push(
+                    text(&self.notice)
+                        .size(15)
+                        .font(design::SEMIBOLD)
+                        .color(if self.notice_is_error {
+                            p.danger
+                        } else {
+                            p.accent
+                        }),
                 );
             }
+            if let Some(actions) = actions {
+                has_footer = true;
+                footer = footer.push(design::divider(p.border)).push(actions);
+            }
+            let footer_el: Element<'_, Message> = if has_footer {
+                footer.into()
+            } else {
+                Space::with_height(0).into()
+            };
+            let dialog = design::modal_frame(header, body_scroll, footer_el, 12., drawer);
             let card = container(dialog)
                 .padding(24)
                 .max_width(if drawer { 475 } else { 655 })
@@ -2321,7 +2592,7 @@ impl App {
                 });
             iced::widget::stack![base, opaque(backdrop)].into()
         } else {
-            base.into()
+            iced::widget::stack![base].into()
         }
     }
     fn activity<'a>(&'a self, ledger: &'a Ledger) -> Element<'a, Message> {
@@ -2371,10 +2642,10 @@ impl App {
             }
         });
         let optional = [
-            ("Date", Length::Fixed(92.)),
+            ("Date", Length::Fixed(96.)),
             ("Account", Length::FillPortion(2)),
             ("Category", Length::FillPortion(2)),
-            ("Amount", Length::Fixed(122.)),
+            ("Amount", Length::Fixed(168.)),
         ];
         let mut columns = row![text("Columns").size(14).color(palette.muted)]
             .spacing(10)
@@ -2428,6 +2699,7 @@ impl App {
             || !self.filter.account.is_empty()
             || !self.filter.category.is_empty()
             || !self.filter.project.is_empty()
+            || !self.filter.kind.is_empty()
             || self.filter.from.is_some()
             || self.filter.through.is_some()
             || self.dates.iter().any(|date| !date.is_empty());
@@ -2456,7 +2728,8 @@ impl App {
                             .size(15)
                             .color(palette.muted)
                     ]
-                    .spacing(2),
+                    .spacing(2)
+                    .width(Length::Fill),
                 ]
                 .align_y(Alignment::Center)
                 .spacing(12),
@@ -2532,18 +2805,35 @@ impl App {
                 if !self.columns.contains(name) {
                     continue;
                 }
-                let value = match name {
-                    "Date" => entry.date.to_string(),
-                    "Account" => label_for(ledger, &entry.account),
-                    "Category" => category_label(entry),
-                    _ => self.money(activity_amount(entry)),
-                };
-                let value = text(value).width(width);
-                item = item.push(if name == "Amount" {
-                    value.font(design::SEMIBOLD).align_x(Alignment::End)
+                if name == "Amount" {
+                    let mut amount_col = column![text(self.money(activity_amount(entry)))
+                        .font(design::SEMIBOLD)
+                        .wrapping(text::Wrapping::None)
+                        .width(Length::Fill)
+                        .align_x(Alignment::End)]
+                    .spacing(2)
+                    .align_x(Alignment::End)
+                    .width(Length::Fill);
+                    if let Some(foreign) = entry.foreign.as_ref().filter(|_| !ledger.settings.hide)
+                    {
+                        amount_col = amount_col.push(
+                            text(format_currency(&foreign.currency, foreign.amount))
+                                .size(13)
+                                .color(palette.muted)
+                                .wrapping(text::Wrapping::None)
+                                .width(Length::Fill)
+                                .align_x(Alignment::End),
+                        );
+                    }
+                    item = item.push(container(amount_col).align_right(width));
                 } else {
-                    value.color(palette.muted)
-                });
+                    let value = match name {
+                        "Date" => entry.date.to_string(),
+                        "Account" => label_for(ledger, &entry.account),
+                        _ => category_label(entry),
+                    };
+                    item = item.push(text(value).width(width).color(palette.muted));
+                }
             }
             content = content.push(design::divider(palette.border)).push(
                 container(
@@ -2604,8 +2894,8 @@ impl App {
                     design::action_text("Account")
                         .color(palette.muted)
                         .width(Length::Fill),
-                    container(design::action_text("Balance").color(palette.muted)).align_right(160),
-                    container(design::action_text("Actions").color(palette.muted)).align_right(218),
+                    container(design::action_text("Balance").color(palette.muted)).align_right(172),
+                    container(design::action_text("Actions").color(palette.muted)).align_right(236),
                 ]
                 .spacing(12),
             );
@@ -2642,7 +2932,12 @@ impl App {
                     .spacing(10)
                     .align_y(Alignment::Center)
                     .width(Length::Fill),
-                    container(text(balance).font(design::SEMIBOLD)).align_right(160),
+                    container(
+                        text(balance)
+                            .font(design::SEMIBOLD)
+                            .wrapping(text::Wrapping::None),
+                    )
+                    .align_right(172),
                     container(
                         row![
                             pay,
@@ -2654,7 +2949,7 @@ impl App {
                         .spacing(2)
                         .align_y(Alignment::Center)
                     )
-                    .align_right(218),
+                    .align_right(236),
                 ]
                 .spacing(12)
                 .align_y(Alignment::Center),
@@ -2729,9 +3024,12 @@ impl App {
     fn planning<'a>(&'a self, ledger: &'a Ledger) -> Element<'a, Message> {
         let p = self.palette();
         let date = today();
-        let options = with_empty(
-            named_choices(&ledger.scenarios, |s| (&s.id, &s.name)),
-            "Baseline",
+        let options = limit_choices(
+            with_empty(
+                named_choices(&ledger.scenarios, |s| (&s.id, &s.name)),
+                "Baseline",
+            ),
+            34,
         );
         let selected = options.iter().find(|s| s.value == self.scenario).cloned();
         let scenario = ledger.scenarios.iter().find(|s| s.id == self.scenario);
@@ -2742,7 +3040,7 @@ impl App {
                 pick_list(options, selected, |choice| Message::Scenario(choice.value))
                     .style(design::select)
                     .padding([9, 11])
-                    .width(225),
+                    .width(320),
                 design::glyph_button("plus", "Add scenario", false)
                     .on_press(Message::New("Scenario"))
             ]
@@ -2784,9 +3082,9 @@ impl App {
                     .width(Length::Fill),
                 heading("Baseline".into(), chart::BASELINE)
             ]
-            .spacing(8);
+            .spacing(12);
             if let Some(scenario) = scenario {
-                header = header.push(heading(scenario.name.clone(), p.accent));
+                header = header.push(heading(design::truncate(&scenario.name, 22), p.accent));
             }
             let mut values = column![header].spacing(5);
             for point in [first, last] {
@@ -2805,15 +3103,11 @@ impl App {
                 values = values.push(design::divider(p.border)).push(values_row);
             }
             if !ledger.settings.hide {
-                outlook = outlook.push(
-                    iced::widget::canvas(chart::Forecast {
-                        points,
-                        accent: p.accent,
-                        show_scenario: scenario.is_some(),
-                    })
-                    .width(Length::Fill)
-                    .height(125),
-                );
+                outlook = outlook.push(Element::new(chart::Forecast {
+                    points,
+                    accent: p.accent,
+                    show_scenario: scenario.is_some(),
+                }));
             }
             outlook = outlook.push(values);
         }
@@ -3112,10 +3406,27 @@ impl App {
                 Choice {
                     value: String::new(),
                     label: label.into(),
+                    max_chars: None,
                 },
             );
             items
         };
+        let entry_types = [
+            ("", "All types"),
+            ("income", "Income"),
+            ("expense", "Expense"),
+            ("spending", "Spending"),
+            ("cashflow", "Cash flow"),
+            ("transfer", "Transfer"),
+            ("refund", "Refund"),
+        ]
+        .into_iter()
+        .map(|(value, label)| Choice {
+            value: value.into(),
+            label: label.into(),
+            max_chars: None,
+        })
+        .collect();
         let by_record = row![
             filter_choice(
                 "Account",
@@ -3157,6 +3468,7 @@ impl App {
         let mut filters = column![
             by_record,
             row![
+                filter_choice("Entry type", "kind", entry_types, &self.filter.kind),
                 date(0, "from", "Start date"),
                 date(1, "through", "End date")
             ]
@@ -3254,7 +3566,8 @@ impl App {
             .spacing(8)
             .wrap(),
         );
-        let tile = |report_tile: &Tile, chart: &str, editing: bool| -> Element<'a, Message> {
+        let tile =
+            |report_tile: &Tile, chart: &str, editing: bool, multi_tile: bool| -> Element<'a, Message> {
             let title = report_tile.title.as_str();
             let measure = report_tile.measure.as_str();
             let group = report_tile.group.as_str();
@@ -3333,7 +3646,8 @@ impl App {
             if self.report_state.source.as_deref() == Some(tile_id) {
                 filter.point = None;
             }
-            let chart_source = (scope.is_empty()
+            let chart_source = (multi_tile
+                && scope.is_empty()
                 && (group != "none" || !matches!(column, "" | "none")))
             .then(|| (tile_id.to_owned(), group.to_owned(), column.to_owned()));
             let cell_label = |cell: &Cell| {
@@ -3369,6 +3683,7 @@ impl App {
                     actions =
                         actions.push(design::text_action("activity", "View entries").on_press(
                             Message::ReportDrill(
+                                tile_id.to_owned(),
                                 cell.clone(),
                                 format!("{title} · {}", cell_label(cell)),
                             ),
@@ -3432,7 +3747,8 @@ impl App {
                         && matches!(plot, "line" | "bar" | "donut" | "stacked bar")
                         && max > 0
                     {
-                        let canvas = iced::widget::canvas(chart::Chart {
+                        let canvas = Element::new(chart::Chart {
+                            tile_id: tile_id.to_owned(),
                             kind: plot.into(),
                             cells: cells.clone(),
                             source: chart_source.clone(),
@@ -3441,28 +3757,24 @@ impl App {
                             colors: colors.clone(),
                             labels: cells.iter().map(cell_label).collect(),
                             values: cells.iter().map(|cell| format_value(cell.amount)).collect(),
-                        })
-                        .height(170)
-                        .width(Length::Fill);
+                        });
                         if plot == "donut" {
-                            widget = widget.push(iced::widget::stack![
-                                canvas,
-                                container(
-                                    column![
-                                        text("Total").size(13).color(palette.muted),
+                            widget = widget.push(
+                                column![
+                                    row![
+                                        text("Total").size(14).color(palette.muted),
                                         text(format_value(
                                             cells.iter().map(|cell| cell.amount).sum()
                                         ))
-                                        .size(15)
+                                        .size(18)
                                         .font(design::SEMIBOLD)
                                     ]
-                                    .align_x(Alignment::Center)
-                                )
-                                .width(Length::Fill)
-                                .height(170)
-                                .center_x(Length::Fill)
-                                .center_y(170)
-                            ]);
+                                    .spacing(8)
+                                    .align_y(Alignment::Center),
+                                    canvas,
+                                ]
+                                .spacing(6),
+                            );
                         } else {
                             let extent = if plot == "stacked bar" {
                                 chart::stack_extent(&cells)
@@ -3474,16 +3786,29 @@ impl App {
                                 text(format_value(value))
                                     .size(13)
                                     .color(palette.muted)
+                                    .wrapping(text::Wrapping::None)
                                     .align_x(Alignment::End)
                             };
+                            let positive_bars =
+                                matches!(plot, "bar" | "stacked bar") && chart::positive_only(&cells);
                             let axis = container(
-                                column![
-                                    tick(extent),
-                                    Space::with_height(Length::Fill),
-                                    tick(0),
-                                    Space::with_height(Length::Fill),
-                                    tick(-extent)
-                                ]
+                                if positive_bars {
+                                    column![
+                                        tick(extent),
+                                        Space::with_height(Length::Fill),
+                                        tick(extent / 2),
+                                        Space::with_height(Length::Fill),
+                                        tick(0)
+                                    ]
+                                } else {
+                                    column![
+                                        tick(extent),
+                                        Space::with_height(Length::Fill),
+                                        tick(0),
+                                        Space::with_height(Length::Fill),
+                                        tick(-extent)
+                                    ]
+                                }
                                 .align_x(Alignment::End),
                             )
                             .height(170)
@@ -3508,8 +3833,8 @@ impl App {
                             .color(palette.muted),
                         );
                         const ROW_LABEL_WIDTH: f32 = 151.;
-                        const COLUMN_WIDTH: f32 = 188.;
-                        const TOTAL_WIDTH: f32 = 151.;
+                        const COLUMN_WIDTH: f32 = 212.;
+                        const TOTAL_WIDTH: f32 = 164.;
                         const CELL_GAP: f32 = 12.;
 
                         let heading = |label: String| {
@@ -3519,15 +3844,17 @@ impl App {
                                 .color(palette.muted)
                         };
                         let amount = |value: String, width: f32| {
-                            text(value).width(width).align_x(Alignment::End)
+                            text(value)
+                                .width(width)
+                                .wrapping(text::Wrapping::None)
+                                .align_x(Alignment::End)
                         };
                         let mut header = row![heading(row_heading.into()).width(ROW_LABEL_WIDTH)]
                             .spacing(CELL_GAP)
                             .align_y(Alignment::Center);
                         for col in &columns {
-                            let mut label = row![Space::with_width(Length::Fill)]
-                                .spacing(5)
-                                .align_y(Alignment::Center);
+                            let col_title = design::truncate(&col_label(col), 22);
+                            let mut label = row![].spacing(5).align_y(Alignment::Center);
                             if plot == "stacked bar" && !ledger.settings.hide {
                                 if let Some(index) = cells
                                     .iter()
@@ -3536,8 +3863,15 @@ impl App {
                                     label = label.push(swatch(colors[index]));
                                 }
                             }
-                            header = header
-                                .push(label.push(heading(col_label(col))).width(COLUMN_WIDTH));
+                            header = header.push(
+                                label
+                                    .push(
+                                        heading(col_title)
+                                            .width(Length::Fill)
+                                            .align_x(Alignment::End),
+                                    )
+                                    .width(COLUMN_WIDTH),
+                            );
                         }
                         let table_width = ROW_LABEL_WIDTH
                             + (columns.len() as f32 * (COLUMN_WIDTH + CELL_GAP))
@@ -3567,7 +3901,11 @@ impl App {
                                             .width(COLUMN_WIDTH)
                                             .spacing(3);
                                     if chart_source.is_some() || !cell.ids.is_empty() {
-                                        entry = entry.push(controls(cell).wrap());
+                                        entry = entry.push(
+                                            container(controls(cell).wrap())
+                                                .width(COLUMN_WIDTH)
+                                                .align_x(Alignment::End),
+                                        );
                                     }
                                     pivot = pivot.push(entry);
                                 } else {
@@ -3620,11 +3958,13 @@ impl App {
                             );
                         }
                         widget = widget.push(
-                            scrollable(matrix)
-                                .direction(scrollable::Direction::Horizontal(
-                                    scrollable::Scrollbar::new(),
-                                ))
-                                .width(Length::Fill),
+                            scrollable(
+                                container(matrix).padding(iced::Padding::ZERO.bottom(14)),
+                            )
+                            .direction(scrollable::Direction::Horizontal(
+                                scrollable::Scrollbar::new(),
+                            ))
+                            .width(Length::Fill),
                         );
                         return container(widget)
                             .padding(18)
@@ -3668,13 +4008,19 @@ impl App {
                             name = name.push(swatch(colors[index]));
                         }
                         let name = name.push(label).width(Length::Fill);
-                        let amount = text(format_value(cell.amount)).font(design::SEMIBOLD);
+                        let amount = text(format_value(cell.amount))
+                            .font(design::SEMIBOLD)
+                            .wrapping(text::Wrapping::None);
                         let mut line = column![design::divider(palette.border)].spacing(5);
                         if report_tile.width == 2 {
                             line = line.push(
-                                row![name, controls(cell), amount]
-                                    .spacing(12)
-                                    .align_y(Alignment::Center),
+                                row![
+                                    name,
+                                    controls(cell),
+                                    container(amount).align_right(160),
+                                ]
+                                .spacing(12)
+                                .align_y(Alignment::Center),
                             );
                         } else {
                             line =
@@ -3704,9 +4050,10 @@ impl App {
                         .color(palette.muted),
                 ));
             }
+            let multi_tile = saved.tiles.len() > 1;
             let mut half = None;
             for t in &saved.tiles {
-                let card = tile(t, &t.chart, true);
+                let card = tile(t, &t.chart, true, multi_tile);
                 if t.width == 2 {
                     if let Some(first) = half.take() {
                         content = content.push(first);
@@ -3723,6 +4070,7 @@ impl App {
             }
         } else {
             let tiles = reporting::built_in(&self.report);
+            let multi_tile = tiles.len() > 1;
             let mut half = None;
             for t in &tiles {
                 let chart = if self.report == "Spending" {
@@ -3730,7 +4078,7 @@ impl App {
                 } else {
                     t.chart.as_str()
                 };
-                let card = tile(t, chart, false);
+                let card = tile(t, chart, false, multi_tile);
                 if t.width == 2 {
                     content = content.push(card);
                 } else if let Some(first) = half.take() {
@@ -3745,13 +4093,21 @@ impl App {
         }
         content.into()
     }
-    fn form_view<'a>(&'a self, ledger: &'a Ledger, form: &'a Form) -> Element<'a, Message> {
+    fn form_view<'a>(
+        &'a self,
+        ledger: &'a Ledger,
+        form: &'a Form,
+    ) -> (Element<'a, Message>, Element<'a, Message>, Option<Element<'a, Message>>) {
         let p = self.palette();
+        if form.kind == "Find an entry" {
+            let (header, body) = self.find_entries(ledger, form);
+            return (header, body, None);
+        }
         let editing = ledger.transactions.iter().any(|t| t.id == form.id);
         let mut content = iced::widget::column![].spacing(13).max_width(700);
-        if !matches!(form.kind, "Entry" | "View entry") {
+        let header: Element<'a, Message> = if !matches!(form.kind, "Entry" | "View entry") {
             let title = match form.kind {
-                "Account" if form.id.is_empty() => "Add account",
+                "Account" if !ledger.accounts.iter().any(|a| a.id == form.id) => "Add account",
                 "Account" => "Edit account",
                 "Asset" => "Add asset",
                 "Valuation" => "Record asset value",
@@ -3762,15 +4118,20 @@ impl App {
                 "Choose worksheet" => "Choose an Excel worksheet",
                 _ => form.kind,
             };
-            content = content.push(
+            column![
                 row![
                     design::section(title).size(28).width(Length::Fill),
                     design::glyph_button("close", "Close", false).on_press(Message::Cancel),
                 ]
                 .spacing(12)
                 .align_y(Alignment::Center),
-            );
-        }
+                design::divider(p.border),
+            ]
+            .spacing(12)
+            .into()
+        } else {
+            Space::with_height(0).into()
+        };
         let input = |field, caption| field_ui(form, field, caption);
         let picker = |field, caption, options| select_ui(form, field, caption, options);
         let accounts = || account_choices(ledger);
@@ -3842,7 +4203,7 @@ impl App {
                 if !entry.note.is_empty() {
                     content = content.push(text(&entry.note));
                 }
-                return content.into();
+                return (header, content.into(), None);
             }
             "Entry" => {
                 let selected = form.get("type");
@@ -3867,6 +4228,7 @@ impl App {
                         .size(35)
                         .font(design::SEMIBOLD)
                         .on_input(|amount| Message::FormField("amount", amount))
+                        .on_submit(Message::SaveOpenForm)
                         .padding([8, 11])
                         .style(design::field)
                 ]
@@ -3880,11 +4242,15 @@ impl App {
                 if !ledger.favorites.is_empty() && !editing {
                     content = content.push(
                         pick_list(
-                            named_choices(&ledger.favorites, |f| (&f.id, &f.name)),
+                            limit_choices(
+                                named_choices(&ledger.favorites, |f| (&f.id, &f.name)),
+                                36,
+                            ),
                             None::<Choice>,
                             |choice| Message::Favorite(choice.value),
                         )
                         .placeholder("Use a favorite")
+                        .width(Length::Fill)
                         .padding([9, 11])
                         .style(design::select),
                     );
@@ -3897,6 +4263,7 @@ impl App {
                         .map(|entry| Choice {
                             value: entry.id.clone(),
                             label: format!("{} · {}", entry.name, entry.date),
+                            max_chars: Some(36),
                         })
                         .collect();
                     content = content.push(picker("original", "Original purchase", originals));
@@ -3938,7 +4305,9 @@ impl App {
                             .size(15)
                             .color(p.muted),
                             text_input("Exchange rate", form.get("rate"))
+                                .id(text_input::Id::new("form:rate"))
                                 .on_input(|value| Message::FormField("rate", value))
+                                .on_submit(Message::SaveOpenForm)
                                 .padding([9, 11])
                                 .style(design::field),
                         ]
@@ -3961,14 +4330,21 @@ impl App {
                     content
                         .push(
                             row![
-                                picker("account", "From account", accounts()),
+                                picker(
+                                    "account",
+                                    "From account",
+                                    limit_choices(accounts(), 18)
+                                ),
                                 picker(
                                     "to",
                                     "To account",
-                                    accounts()
-                                        .into_iter()
-                                        .filter(|account| account.value != form.get("account"))
-                                        .collect()
+                                    limit_choices(
+                                        accounts()
+                                            .into_iter()
+                                            .filter(|account| account.value != form.get("account"))
+                                            .collect(),
+                                        18
+                                    )
                                 )
                             ]
                             .spacing(12),
@@ -3976,7 +4352,13 @@ impl App {
                         .push(row![input("name", "Description"), date()].spacing(12))
                 } else {
                     content
-                        .push(row![account(), date()].spacing(12))
+                        .push(
+                            row![
+                                picker("account", "Account", limit_choices(accounts(), 18)),
+                                date()
+                            ]
+                            .spacing(12),
+                        )
                         .push(input("name", "Description"))
                 };
                 match selected {
@@ -4005,7 +4387,7 @@ impl App {
                         }
                         if selected == "expense" {
                             for (i, (category, amount)) in form.parts.iter().enumerate() {
-                                let options = categories();
+                                let options = limit_choices(categories(), 18);
                                 let selected = options
                                     .iter()
                                     .find(|choice| choice.value == *category)
@@ -4021,9 +4403,10 @@ impl App {
                                         .width(Length::Fill),
                                         text_input("Amount", amount)
                                             .on_input(move |value| Message::SplitAmount(i, value))
+                                            .on_submit(Message::SaveOpenForm)
                                             .padding([9, 11])
                                             .style(design::field)
-                                            .width(96),
+                                            .width(124),
                                         design::text_action("trash", "Remove")
                                             .on_press(Message::RemoveSplit(i)),
                                     ]
@@ -4084,7 +4467,7 @@ impl App {
                         );
                     }
                 }
-                return content.into();
+                return (header, content.into(), None);
             }
             "Account" => content
                 .push(name())
@@ -4126,7 +4509,8 @@ impl App {
                     ]
                     .spacing(12),
                 )
-                .push(row![value(), date(), account(), category()].spacing(12)),
+                .push(row![value(), date()].spacing(12))
+                .push(row![account(), category()].spacing(12)),
             "Confirm schedule" => content
                 .push(picker(
                     "bill",
@@ -4239,7 +4623,6 @@ impl App {
             "Import rule" => content
                 .push(input("name", "Description contains"))
                 .push(category()),
-            "Find an entry" => return content.push(self.find_entries(ledger, form)).into(),
             "Set password" | "Change password" | "Turn off App lock" => {
                 let mut fields = content;
                 if form.kind != "Set password" {
@@ -4313,11 +4696,13 @@ impl App {
                                 vec![
                                     Choice {
                                         value: "1".into(),
-                                        label: "Half width".into()
+                                        label: "Half width".into(),
+                                        max_chars: None,
                                     },
                                     Choice {
                                         value: "2".into(),
-                                        label: "Full width".into()
+                                        label: "Full width".into(),
+                                        max_chars: None,
                                     },
                                 ]
                             )
@@ -4399,6 +4784,7 @@ impl App {
                         .map(|name| Choice {
                             value: name.clone(),
                             label: name.clone(),
+                            max_chars: Some(40),
                         })
                         .collect(),
                     _ => Vec::new(),
@@ -4413,6 +4799,7 @@ impl App {
                         .map(|(n, h)| Choice {
                             value: n.to_string(),
                             label: h.clone(),
+                            max_chars: Some(18),
                         })
                         .collect::<Vec<_>>()
                 } else {
@@ -4476,13 +4863,16 @@ impl App {
                                 move |checked| Message::SelectStatement(index, checked),
                             ));
                         if let Some(value) = selected.get(&index) {
-                            let options = category_choices(ledger);
+                            let options = limit_choices(category_choices(ledger), 38);
                             let choice = options.iter().find(|c| c.value == *value).cloned();
                             content = content.push(
                                 pick_list(options, choice, move |c| {
                                     Message::ClassifyStatement(index, c.value)
                                 })
-                                .placeholder("Choose a category or use the default"),
+                                .placeholder("Choose a category or use the default")
+                                .width(Length::Fill)
+                                .padding([9, 11])
+                                .style(design::select),
                             );
                         }
                     }
@@ -4504,24 +4894,23 @@ impl App {
             "Restore backup" | "Merge backup" => (Message::Save, "Review backup"),
             _ => (Message::Save, "Save"),
         };
-        content
-            .push(
-                row![
-                    Space::with_width(Length::Fill),
-                    design::glyph_button("close", "Cancel", false).on_press(Message::Cancel),
-                    design::primary_glyph(
-                        if label == "Open link" {
-                            "link"
-                        } else {
-                            "check"
-                        },
-                        label
-                    )
-                    .on_press(action)
-                ]
-                .spacing(12),
+        let actions = row![
+            Space::with_width(Length::Fill),
+            design::glyph_button("close", "Cancel", false).on_press(Message::Cancel),
+            design::primary_glyph(
+                if label == "Open link" {
+                    "link"
+                } else {
+                    "check"
+                },
+                label
             )
-            .into()
+            .on_press(action)
+        ]
+        .spacing(12)
+        .align_y(Alignment::Center)
+        .into();
+        (header, content.into(), Some(actions))
     }
 }
 
@@ -4552,6 +4941,7 @@ fn named_choices<T>(items: &[T], fields: impl Fn(&T) -> (&String, &String)) -> V
             Choice {
                 value: id.clone(),
                 label: name.clone(),
+                max_chars: None,
             }
         })
         .collect()
@@ -4577,6 +4967,7 @@ fn category_choices(ledger: &Ledger) -> Vec<Choice> {
         .map(|c| Choice {
             value: c.id.clone(),
             label: c.name.clone(),
+            max_chars: None,
         })
         .collect()
 }
@@ -4586,6 +4977,7 @@ fn with_empty(mut options: Vec<Choice>, label: &str) -> Vec<Choice> {
         Choice {
             value: String::new(),
             label: label.into(),
+            max_chars: None,
         },
     );
     options
@@ -4598,7 +4990,9 @@ fn field_ui<'a>(
     column![
         design::action_text(caption),
         text_input(caption, form.get(field))
+            .id(text_input::Id::new(format!("form:{field}")))
             .on_input(move |value| Message::FormField(field, value))
+            .on_submit(Message::SaveOpenForm)
             .padding([9, 11])
             .style(design::field)
     ]
@@ -4614,8 +5008,10 @@ fn password_ui<'a>(
     column![
         design::action_text(caption),
         text_input(caption, form.get(field))
+            .id(text_input::Id::new(format!("form:{field}")))
             .secure(true)
             .on_input(move |value| Message::FormField(field, value))
+            .on_submit(Message::SaveOpenForm)
             .padding([9, 11])
             .style(design::field)
     ]
@@ -4658,6 +5054,7 @@ fn filter_choice<'a>(
     values: Vec<Choice>,
     current: &str,
 ) -> Element<'a, Message> {
+    let values = limit_choices(values, 20);
     let selected = values
         .iter()
         .find(|choice| choice.value == current)
@@ -4835,5 +5232,192 @@ mod tests {
                 .any(|c| Some(&c.id) == entry.category.as_ref() && c.name == "Pet supplies"));
         }
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn overview_drill_filters_kind_and_clear_report_dates_clears_point() {
+        let path = std::env::temp_dir().join(format!("mizan-drill-{}.sqlite3", id()));
+        {
+            let mut app = App::from_store(Store::at(path.clone()));
+            app.report_detail = Some((1000, "Old detail".into(), false));
+            let _ = app
+                .handle(Message::OverviewDrill("income", String::new()))
+                .unwrap();
+            assert_eq!(app.page, Page::Transactions);
+            assert_eq!(app.filter.kind, "income");
+            assert!(app.report_detail.is_none());
+
+            let _ = app.handle(Message::Filter("kind", String::new())).unwrap();
+            assert!(app.filter.kind.is_empty());
+
+            let _ = app
+                .handle(Message::SelectReportPoint(
+                    "1".into(),
+                    ReportPoint {
+                        group: "category".into(),
+                        row: "food".into(),
+                        column_group: String::new(),
+                        column: String::new(),
+                    },
+                ))
+                .unwrap();
+            assert!(app.report_state.filter.point.is_some());
+            let _ = app.handle(Message::ClearReportDates).unwrap();
+            assert!(app.report_state.filter.point.is_none());
+        }
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn shortcuts_guards_escape_and_report_drawer_refresh_on_edit() {
+        let path = std::env::temp_dir().join(format!("mizan-ux-{}.sqlite3", id()));
+        {
+            let mut app = App::from_store(Store::at(path.clone()));
+            let _ = app.handle(Message::BuiltIn("Spending".into())).unwrap();
+            let ledger = app.ledger.as_ref().unwrap().clone();
+            let cells = report(
+                &ledger,
+                &app.report_state.filter,
+                "spending",
+                "category",
+                "",
+                today(),
+            )
+            .unwrap();
+            let cell = cells.into_iter().find(|c| !c.ids.is_empty()).unwrap();
+            let entry_id = cell.ids[0].clone();
+            let original_amount = cell.amount;
+
+            app.set_notice("Stale notice");
+            let _ = app
+                .handle(Message::ReportDrill("0".into(), cell, "Spending · Test".into()))
+                .unwrap();
+            assert!(app.notice.is_empty());
+
+            // Ctrl+N and Ctrl+F must be blocked while report_drawer is open
+            let _ = app.handle(Message::Shortcut).unwrap();
+            assert!(app.form.is_none());
+            let _ = app.handle(Message::Find).unwrap();
+            assert!(app.form.is_none());
+
+            // Editing an entry inside the drawer refreshes the drawer's cell total on commit
+            let _ = app.handle(Message::EditEntry(entry_id)).unwrap();
+            let _ = app
+                .handle(Message::FormField("amount", "1.00".into()))
+                .unwrap();
+            let _ = app.handle(Message::SaveOpenForm).unwrap();
+            assert!(app.form.is_none());
+            let (_, updated_cell, _) = app.report_drawer.as_ref().unwrap();
+            assert_ne!(updated_cell.amount, original_amount);
+
+            // Escape closes report_drawer and clears notice
+            let _ = app.handle(Message::Escape).unwrap();
+            assert!(app.report_drawer.is_none());
+            assert!(app.notice.is_empty());
+
+            // Shortcuts blocked while deletion confirm is open
+            let _ = app
+                .handle(Message::Delete("accounts", "cash".into()))
+                .unwrap();
+            let _ = app.handle(Message::Shortcut).unwrap();
+            assert!(app.form.is_none());
+            let _ = app.handle(Message::Cancel).unwrap();
+
+            // SaveOpenForm works for non-Entry forms and validates Encrypted backup password before file dialog
+            let _ = app.handle(Message::New("Encrypted backup")).unwrap();
+            let _ = app
+                .handle(Message::FormField("password", "short".into()))
+                .unwrap();
+            let _ = app
+                .handle(Message::FormField("confirm", "short".into()))
+                .unwrap();
+            assert!(app.handle(Message::SaveOpenForm).is_err());
+        }
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn currency_formatting_and_entry_category_labels_handle_foreign_refund_transfer_split() {
+        assert_eq!(format_currency("USD", 245_075), "USD 2,450.75");
+        assert_eq!(format_currency("EGP", -245_000_000), "−EGP 2,450,000.00");
+
+        let mut ledger = sample_ledger().unwrap();
+        let cat_id = ledger.categories[0].id.clone();
+        let cat_name = ledger.categories[0].name.clone();
+        let acct_id = ledger.accounts[0].id.clone();
+
+        let purchase = Entry {
+            id: "orig-1".into(),
+            kind: "expense".into(),
+            amount: 10_000,
+            account: acct_id.clone(),
+            date: today(),
+            category: Some(cat_id.clone()),
+            name: "Purchase".into(),
+            note: String::new(),
+            project: String::new(),
+            to: None,
+            original: None,
+            parts: Some(vec![
+                Part {
+                    category: cat_id.clone(),
+                    amount: 6_000,
+                },
+                Part {
+                    category: cat_id,
+                    amount: 4_000,
+                },
+            ]),
+            foreign: None,
+            bill_id: None,
+            due: None,
+            created: None,
+        };
+        let refund = Entry {
+            id: "ref-1".into(),
+            kind: "refund".into(),
+            amount: 2_000,
+            account: acct_id.clone(),
+            date: today(),
+            category: None,
+            name: "Refund".into(),
+            note: String::new(),
+            project: String::new(),
+            to: None,
+            original: Some("orig-1".into()),
+            parts: None,
+            foreign: None,
+            bill_id: None,
+            due: None,
+            created: None,
+        };
+        let transfer = Entry {
+            id: "tr-1".into(),
+            kind: "transfer".into(),
+            amount: 5_000,
+            account: acct_id,
+            date: today(),
+            category: None,
+            name: "Transfer".into(),
+            note: String::new(),
+            project: String::new(),
+            to: ledger.accounts.get(1).map(|a| a.id.clone()),
+            original: None,
+            parts: None,
+            foreign: None,
+            bill_id: None,
+            due: None,
+            created: None,
+        };
+        ledger.transactions.push(purchase.clone());
+        assert_eq!(
+            entry_category_meta(&ledger, &purchase),
+            format!("{cat_name} · Split")
+        );
+        assert_eq!(
+            entry_category_meta(&ledger, &refund),
+            format!("{cat_name} · Refund")
+        );
+        assert_eq!(entry_category_meta(&ledger, &transfer), "Transfer");
     }
 }

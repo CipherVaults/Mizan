@@ -119,11 +119,11 @@ impl App {
             let move_category = |icon, label, direction, enabled| -> Element<'a, Message> {
                 if enabled {
                     design::text_action(icon, label)
-                        .width(96)
+                        .width(116)
                         .on_press(Message::MoveCategory(category.id.clone(), direction))
                         .into()
                 } else {
-                    Space::with_width(96).into()
+                    Space::with_width(116).into()
                 }
             };
             categories = categories.push(

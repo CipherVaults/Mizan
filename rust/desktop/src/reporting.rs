@@ -239,6 +239,7 @@ impl ReportState {
                 .map(|(value, label)| Choice {
                     value: value.into(),
                     label: label.into(),
+                    max_chars: None,
                 })
                 .collect(),
                 &self.filter.slicers.kind,
@@ -253,6 +254,7 @@ impl ReportState {
                             Choice {
                                 value: ledger.settings.currency.clone(),
                                 label: ledger.settings.currency.clone(),
+                                max_chars: None,
                             }
                         }),
                     )

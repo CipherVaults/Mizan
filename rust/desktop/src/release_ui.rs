@@ -1,8 +1,11 @@
 use crate::choices;
-use crate::{activity_amount, design, label_for, today, App, Choice, Form, Message};
+use crate::{
+    activity_amount, design, entry_category_meta, format_currency, label_for, today, App, Choice,
+    Form, Message,
+};
 use iced::widget::{column, container, row, text, text_input};
 use iced::{Alignment, Color, Element, Length};
-use mizan_core::{compare_scenarios, decimal, fail, Cell, Ledger, Result, MEASURES};
+use mizan_core::{compare_scenarios, fail, Cell, Ledger, Result, MEASURES};
 
 impl App {
     pub(super) fn report_entries_drawer<'a>(
@@ -10,8 +13,16 @@ impl App {
         ledger: &'a Ledger,
         cell: &'a Cell,
         title: &'a str,
-    ) -> Element<'a, Message> {
-        let mut content = column![
+    ) -> (Element<'a, Message>, Element<'a, Message>) {
+        let p = self.palette();
+        let mut rows = ledger
+            .transactions
+            .iter()
+            .filter(|e| cell.ids.contains(&e.id))
+            .collect::<Vec<_>>();
+        rows.sort_by_key(|entry| std::cmp::Reverse((entry.date, entry.created)));
+        let count = rows.len();
+        let header = column![
             row![
                 design::section(title).width(Length::Fill),
                 design::glyph_button("close", "Close", false).on_press(Message::Cancel)
@@ -21,43 +32,53 @@ impl App {
             text(self.report_value(cell.amount, cell.percentage))
                 .size(30)
                 .font(design::BOLD),
-            text(if cell.ids.len() == 1 {
+            text(if count == 1 {
                 "1 matching entry".into()
             } else {
-                format!("{} matching entries", cell.ids.len())
+                format!("{count} matching entries")
             })
-            .color(self.palette().muted),
+            .color(p.muted),
             design::primary_glyph("activity", "Open in Activity")
-                .on_press(Message::OpenDrillActivity)
+                .on_press_maybe((!rows.is_empty()).then_some(Message::OpenDrillActivity)),
+            design::divider(p.border),
         ]
-        .spacing(12);
-        let mut rows = ledger
-            .transactions
-            .iter()
-            .filter(|e| cell.ids.contains(&e.id))
-            .collect::<Vec<_>>();
-        rows.sort_by_key(|entry| std::cmp::Reverse((entry.date, entry.created)));
-        for entry in rows {
-            let category = label_for(ledger, entry.category.as_deref().unwrap_or_default());
+        .spacing(12)
+        .into();
+
+        let mut list = column![].spacing(10);
+        if rows.is_empty() {
+            list = list.push(
+                text("No matching entries remain for this selection.")
+                    .size(15)
+                    .color(p.muted),
+            );
+        }
+        for (index, entry) in rows.into_iter().enumerate() {
+            if index > 0 {
+                list = list.push(design::divider(p.border));
+            }
+            let category = entry_category_meta(ledger, entry);
             let amount = self.money(activity_amount(entry));
             let original = entry
                 .foreign
                 .as_ref()
                 .filter(|_| !ledger.settings.hide)
-                .map(|value| format!(" · {} {}", value.currency, decimal(value.amount)))
+                .map(|value| format!(" · {}", format_currency(&value.currency, value.amount)))
                 .unwrap_or_default();
-            content = content.push(design::divider(self.palette().border)).push(
+            list = list.push(
                 design::secondary(
                     column![
                         row![
                             text(&entry.name).width(Length::Fill).font(design::SEMIBOLD),
-                            text(amount).font(design::SEMIBOLD)
+                            text(amount)
+                                .font(design::SEMIBOLD)
+                                .wrapping(text::Wrapping::None)
                         ]
                         .spacing(10)
                         .align_y(Alignment::Center),
                         text(format!("{category} · {}{original}", entry.date))
                             .size(13)
-                            .color(self.palette().muted)
+                            .color(p.muted)
                     ]
                     .spacing(4),
                 )
@@ -65,7 +86,7 @@ impl App {
                 .on_press(Message::EditEntry(entry.id.clone())),
             );
         }
-        content.into()
+        (header, list.into())
     }
     pub(super) fn locked_view(&self) -> Element<'_, Message> {
         let p = self.palette();
@@ -170,12 +191,11 @@ impl App {
             .save_app_lock(form.get("current password"), password)?;
         self.lock_enabled = password.is_some();
         self.form = None;
-        self.notice = if self.lock_enabled {
+        self.set_notice(if self.lock_enabled {
             "App lock is on."
         } else {
             "App lock is off."
-        }
-        .into();
+        });
         Ok(())
     }
 
@@ -193,7 +213,7 @@ impl App {
         self.save_form()?;
         if let Some((ledger, id)) = undo {
             self.highlighted = Some(id.clone());
-            self.notice = "Entry updated.".into();
+            self.set_notice("Entry updated.");
             self.undo = Some((ledger, id));
         }
         Ok(())
@@ -213,6 +233,7 @@ impl App {
             .chain(ledger.measures.iter().map(|measure| Choice {
                 value: format!("custom:{}", measure.id),
                 label: measure.name.clone(),
+                max_chars: None,
             }))
             .collect()
     }
@@ -221,7 +242,8 @@ impl App {
         &'a self,
         ledger: &'a Ledger,
         form: &'a Form,
-    ) -> Element<'a, Message> {
+    ) -> (Element<'a, Message>, Element<'a, Message>) {
+        let p = self.palette();
         let search = form.get("query");
         let needle = search.trim().to_lowercase();
         let mut entries: Vec<_> = ledger
@@ -229,7 +251,7 @@ impl App {
             .iter()
             .filter(|entry| {
                 entry.name.to_lowercase().contains(&needle)
-                    || label_for(ledger, entry.category.as_deref().unwrap_or_default())
+                    || entry_category_meta(ledger, entry)
                         .to_lowercase()
                         .contains(&needle)
                     || label_for(ledger, &entry.account)
@@ -238,11 +260,15 @@ impl App {
             })
             .collect();
         entries.sort_by_key(|entry| std::cmp::Reverse((entry.date, entry.created)));
-        let input = text_input("Search by entry name, category, or account", search)
+        let first_id = entries.first().map(|entry| entry.id.clone());
+        let mut input = text_input("Search by entry name, category, or account", search)
             .id(text_input::Id::new("global search"))
             .style(design::field)
             .padding(11)
             .on_input(|value| Message::FormField("query", value));
+        if let Some(id) = first_id {
+            input = input.on_submit(Message::EditEntry(id));
+        }
         let label = if entries.is_empty() {
             if needle.is_empty() {
                 "No entries yet".into()
@@ -258,14 +284,24 @@ impl App {
         } else {
             format!("{} matching entries", entries.len())
         };
-        let mut rows = column![
+        let header = column![
+            row![
+                design::section("Find an entry").size(28).width(Length::Fill),
+                design::glyph_button("close", "Close", false).on_press(Message::Cancel),
+            ]
+            .spacing(12)
+            .align_y(Alignment::Center),
+            design::divider(p.border),
             input,
             text(label)
                 .size(14)
                 .font(design::SEMIBOLD)
-                .color(self.palette().muted)
+                .color(p.muted),
         ]
-        .spacing(9);
+        .spacing(10)
+        .into();
+
+        let mut rows = column![].spacing(9);
         for entry in entries.into_iter().take(40) {
             rows = rows.push(
                 design::secondary(
@@ -274,15 +310,17 @@ impl App {
                             text(&entry.name).font(design::SEMIBOLD),
                             text(format!(
                                 "{} · {} · {}",
-                                label_for(ledger, entry.category.as_deref().unwrap_or_default()),
+                                entry_category_meta(ledger, entry),
                                 label_for(ledger, &entry.account),
                                 entry.date
                             ))
                             .size(13)
-                            .color(self.palette().muted)
+                            .color(p.muted)
                         ]
                         .width(Length::Fill),
-                        text(self.money(activity_amount(entry))).font(design::SEMIBOLD),
+                        text(self.money(activity_amount(entry)))
+                            .font(design::SEMIBOLD)
+                            .wrapping(text::Wrapping::None),
                     ]
                     .spacing(10)
                     .align_y(Alignment::Center),
@@ -291,7 +329,7 @@ impl App {
                 .on_press(Message::EditEntry(entry.id.clone())),
             );
         }
-        rows.into()
+        (header, rows.into())
     }
 
     pub(super) fn scenario_comparison(&self, ledger: &Ledger) -> Element<'_, Message> {
