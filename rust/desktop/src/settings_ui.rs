@@ -197,6 +197,9 @@ impl App {
             None,
             column![
                 text(concat!("Mizan ", env!("CARGO_PKG_VERSION"))).font(design::SEMIBOLD),
+                text("Local-first personal finance for Windows. Ledger data stays on this device.")
+                    .size(15)
+                    .color(palette.muted),
                 text("Published by CipherVaults. Credits to Mohamed Sayed.")
                     .size(15)
                     .color(palette.muted),

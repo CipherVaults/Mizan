@@ -2413,7 +2413,7 @@ impl App {
         let base = row![
             container(rail)
                 .padding([14, 12])
-                .width(216)
+                .width(224)
                 .height(Length::Fill)
                 .style(move |_| design::box_style(p.rail, Color::TRANSPARENT, 0.)),
             body.width(Length::Fill).height(Length::Fill),

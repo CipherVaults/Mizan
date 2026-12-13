@@ -1,12 +1,19 @@
 # Mizan
 
-[Download Mizan for Windows](https://github.com/CipherVaults/Mizan/releases/latest) · [Version 1.3.0 release notes](https://github.com/CipherVaults/Mizan/releases/tag/v1.3.0)
+[Download Mizan for Windows](https://github.com/CipherVaults/Mizan/releases/latest) · [Version 1.4.0 release notes](https://github.com/CipherVaults/Mizan/releases/tag/v1.4.0)
 
 Mizan is a local-first personal finance app for 64-bit Windows. Track accounts and spending, review budgets, build reports, and plan ahead from your own ledger.
 
 ![Mizan Home on Windows showing sample income, spending, cash flow, recent activity, and account balances](docs/screenshots/windows-home.png)
 
 Screenshots use Mizan’s built-in sample ledger.
+
+## What’s new in 1.4.0
+
+- Refined desktop layouts across **Home**, **Activity**, **Accounts**, **Plan**, **Reports**, **Planning workspace**, and **Settings**, with Source Sans 3 typography and the blue-and-white scales icon across the Windows app and installer.
+- Crisp in-app icons and charts at 100%, 125%, and 150% Windows display scaling, plus comfortable default and minimum window sizing for scaled displays.
+- Full keyboard navigation (**Tab** / **Shift+Tab**, **Enter** / **Ctrl+Enter**, **Escape**), modal focus isolation, sticky dialog headers and action bars, and clear inline validation.
+- Direct **Spending** chart drill-through, cleaner refund, transfer, and split entry details, visible **Entry type** filtering and USD subtitles in **Activity**, accurate **Debt by account** reporting, and cleaner handling of long labels and large amounts.
 
 ## What’s new in 1.3.0
 
