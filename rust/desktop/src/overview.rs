@@ -1,10 +1,21 @@
 use chrono::{Days, NaiveDate};
-use iced::widget::{button, column, container, row, scrollable, svg, text, Space};
-use iced::{color, Alignment, Color, ContentFit, Element, Length};
+use iced::advanced::layout::{self, Layout};
+use iced::advanced::renderer;
+use iced::advanced::widget::Tree;
+use iced::advanced::Widget;
+use iced::gradient::Linear;
+use iced::widget::{button, column, container, row, scrollable, text, tooltip, Space};
+use iced::{
+    color, mouse, Alignment, Background, Border, Color, Element, Gradient, Length, Point, Radians,
+    Rectangle, Size, Theme,
+};
 use mizan_core::{balance, occurrences, report, summarize, Entry, Filter, Ledger, Totals};
 use std::collections::BTreeMap;
+use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
-use crate::{activity_amount, design as ui, label_for, today, App, Message, Page};
+use crate::{
+    account_kind_label, activity_amount, design as ui, label_for, today, App, Message, Page,
+};
 
 impl App {
     pub fn overview<'a>(&'a self, ledger: &'a Ledger, insights: bool) -> Element<'a, Message> {
@@ -25,19 +36,30 @@ impl App {
         let caption = if ledger.settings.start_day == 1 {
             from.format("%B %Y").to_string()
         } else {
-            format!("{} – {}", from.format("%b %e"), through.format("%b %e"))
+            format!("{} – {}", from.format("%b %-d"), through.format("%b %-d"))
+        };
+        let hint = |control, label| {
+            tooltip(control, text(label).size(14), tooltip::Position::Bottom)
+                .padding(7)
+                .style(ui::panel_surface)
         };
         let date_control = container(
             row![
-                button(ui::icon("left", 17., p.muted))
-                    .padding(8)
-                    .style(button::text)
-                    .on_press(Message::Period(-1)),
+                hint(
+                    button(ui::icon("left", 17., p.muted))
+                        .padding(8)
+                        .style(button::text)
+                        .on_press(Message::Period(-1)),
+                    "Previous period",
+                ),
                 text(caption).font(ui::SEMIBOLD).size(15),
-                button(ui::icon("right", 17., p.muted))
-                    .padding(8)
-                    .style(button::text)
-                    .on_press(Message::Period(1)),
+                hint(
+                    button(ui::icon("right", 17., p.muted))
+                        .padding(8)
+                        .style(button::text)
+                        .on_press(Message::Period(1)),
+                    "Next period",
+                ),
             ]
             .spacing(10)
             .align_y(Alignment::Center),
@@ -46,20 +68,31 @@ impl App {
         .style(move |_| ui::box_style(p.paper, p.border, 11.));
         let tools = row![
             date_control,
-            ui::secondary(ui::icon(
+            hint(
+                ui::secondary(ui::icon(
+                    if ledger.settings.hide {
+                        "eye-off"
+                    } else {
+                        "eye"
+                    },
+                    17.,
+                    p.ink,
+                ))
+                .on_press(Message::ToggleHide),
                 if ledger.settings.hide {
-                    "eye-off"
+                    "Show amounts"
                 } else {
-                    "eye"
+                    "Hide amounts"
                 },
-                17.,
-                p.ink
-            ))
-            .on_press(Message::ToggleHide),
+            ),
         ]
         .spacing(8)
         .align_y(Alignment::Center);
-        let title = if insights { "Insights" } else { "Overview" };
+        let title = if insights {
+            Page::Insights.label()
+        } else {
+            Page::Overview.label()
+        };
         let mut page = column![
             row![ui::title(title).width(Length::Fill), tools]
                 .spacing(12)
@@ -90,10 +123,10 @@ impl App {
             row![
                 self.cash_trend_panel(ledger, &entries, from, through)
                     .width(Length::FillPortion(59))
-                    .height(254),
+                    .height(276),
                 self.spending_card(ledger, &query, &totals, false)
                     .width(Length::FillPortion(41))
-                    .height(254),
+                    .height(276),
             ]
             .spacing(16),
         );
@@ -159,7 +192,7 @@ impl App {
                     totals.expense,
                     "spending",
                     p.ink,
-                    "Posted expenses and refunds"
+                    "Expenses less refunds"
                 ),
             ]
             .spacing(12),
@@ -194,27 +227,23 @@ impl App {
         if ledger.settings.hide {
             running.fill(0);
         }
+        let last_amount = running.last().copied().unwrap_or(0);
         let spark = column![
             text("Cumulative cash flow").size(13).color(p.muted),
-            svg(svg::Handle::from_memory(cash_trend(&running).into_bytes()))
-                .width(Length::Fill)
-                .height(100)
-                .content_fit(ContentFit::Fill),
+            Element::new(CashTrend { values: running }),
             row![
                 column![
-                    text(from.format("%b %e").to_string())
+                    text(from.format("%b %-d").to_string())
                         .size(13)
                         .color(p.muted),
                     text(self.money(0)).size(13).color(p.ink)
                 ],
                 Space::with_width(Length::Fill),
                 column![
-                    text(end.format("%b %e").to_string())
+                    text(end.format("%b %-d").to_string())
                         .size(13)
                         .color(p.muted),
-                    text(self.money(running.last().copied().unwrap_or(0)))
-                        .size(13)
-                        .color(p.ink)
+                    text(self.money(last_amount)).size(13).color(p.ink)
                 ]
                 .align_x(Alignment::End),
             ],
@@ -241,9 +270,9 @@ impl App {
         cells.retain(|cell| cell.amount != 0);
         cells.sort_by_key(|c| std::cmp::Reverse(c.amount));
         let jump = if expanded {
-            Some(ui::link("Reports", Message::Go(Page::Reports)))
+            Some(ui::link("Open reports", Message::Go(Page::Reports)))
         } else {
-            Some(ui::link("Insights", Message::Go(Page::Insights)))
+            Some(ui::link("View insights", Message::Go(Page::Insights)))
         };
         if cells.is_empty() {
             return ui::panel(
@@ -271,52 +300,84 @@ impl App {
             };
             let dot = container(Space::new(8, 8))
                 .style(move |_| ui::box_style(color, Color::TRANSPARENT, 4.));
-            legend = legend.push(
-                button(
-                    row![
-                        dot,
-                        text(crate::reporting::dimension_value(
-                            ledger, "category", &c.row
-                        ))
-                        .color(p.muted)
-                        .size(14)
-                        .width(Length::Fill),
-                        text(self.money(c.amount)).font(ui::SEMIBOLD).size(14),
-                    ]
+            let raw_name = crate::reporting::dimension_value(ledger, "category", &c.row);
+            let name = text(if expanded {
+                raw_name
+            } else {
+                ui::truncate(&raw_name, 24)
+            })
+            .size(14)
+            .color(p.muted)
+            .width(Length::Fill);
+            let amount = text(self.money(c.amount)).font(ui::SEMIBOLD).size(14);
+            let details: Element<'a, Message> = if expanded || !show_ring {
+                row![name, amount]
                     .spacing(8)
-                    .align_y(Alignment::Center),
-                )
-                .padding(4)
-                .style(button::text)
-                .width(Length::Fill)
-                .on_press(Message::OverviewDrill("spending", c.row.clone())),
+                    .align_y(Alignment::Center)
+                    .into()
+            } else {
+                column![name, amount].spacing(2).into()
+            };
+            legend = legend.push(
+                button(row![dot, details].spacing(8).align_y(Alignment::Center))
+                    .padding([4, 6])
+                    .style(button::text)
+                    .width(Length::Fill)
+                    .on_press(Message::OverviewDrill("spending", c.row.clone())),
             );
         }
-        let legend = scrollable(legend).height(Length::Shrink);
-        let mut content = row![].spacing(16).align_y(Alignment::Center);
+        let legend = scrollable(container(legend).padding(iced::Padding::ZERO.right(9)))
+            .height(Length::Shrink)
+            .direction(scrollable::Direction::Vertical(
+                scrollable::Scrollbar::new().width(4).scroller_width(4),
+            ));
+        let mut content = row![].spacing(12).align_y(Alignment::Center);
         if show_ring {
-            let ring = donut_art(&cells, &colors, false);
-            content = content.push(iced::widget::stack![
-                svg(svg::Handle::from_memory(ring.into_bytes()))
-                    .width(124)
-                    .height(124),
-                container(
-                    column![
-                        text("Total").size(12).color(p.muted),
-                        text(self.money(totals.expense)).size(14).font(ui::SEMIBOLD)
-                    ]
-                    .align_x(Alignment::Center)
-                )
-                .center(124)
-            ]);
+            let total = cells.iter().map(|cell| cell.amount.max(0)).sum::<i64>();
+            let slices = if total == 0 {
+                Vec::new()
+            } else {
+                cells
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, cell)| cell.amount > 0)
+                    .map(|(i, cell)| (cell.amount as f32 / total as f32, colors[i % colors.len()]))
+                    .collect()
+            };
+            content = content.push(
+                column![
+                    Element::new(DonutArt {
+                        slices,
+                        empty_color: color!(0xcbd5c9),
+                    }),
+                    text("Total spending")
+                        .size(13)
+                        .color(p.muted)
+                        .width(Length::Fill)
+                        .align_x(Alignment::Center),
+                    text(self.money(totals.expense))
+                        .size(14)
+                        .font(ui::SEMIBOLD)
+                        .wrapping(text::Wrapping::None)
+                        .width(Length::Fill)
+                        .align_x(Alignment::Center)
+                ]
+                .spacing(3)
+                .align_x(Alignment::Center)
+                .width(140),
+            );
         }
         ui::panel(
-            "Spending by category",
+            if expanded {
+                "Spending by category"
+            } else {
+                "Spending"
+            },
             jump,
             content.push(
                 container(legend)
                     .width(Length::Fill)
-                    .max_height(if expanded { 340 } else { 177 }),
+                    .max_height(if expanded { 340 } else { 196 }),
             ),
         )
     }
@@ -324,17 +385,14 @@ impl App {
     fn account_card<'a>(&self, ledger: &'a Ledger) -> iced::widget::Container<'a, Message> {
         let p = self.palette();
         let mut items = column![].spacing(2);
+        if ledger.accounts.is_empty() {
+            items = items.push(text("Add an account to track balances here.").color(p.muted));
+        }
         for (index, account) in ledger.accounts.iter().take(3).enumerate() {
             if index != 0 {
                 items = items.push(ui::divider(p.border));
             }
-            let account_type = match account.kind.as_str() {
-                "card" => "Credit card",
-                "checking" => "Checking",
-                "savings" => "Savings",
-                "loan" => "Loan",
-                _ => "Cash",
-            };
+            let account_type = account_kind_label(&account.kind);
             items = items.push(
                 button(
                     row![
@@ -351,7 +409,9 @@ impl App {
                             text(account_type).color(p.muted).size(14)
                         ]
                         .width(Length::Fill),
-                        text(self.money(balance(ledger, &account.id, None))).size(16),
+                        text(self.money(balance(ledger, &account.id, None)))
+                            .font(ui::SEMIBOLD)
+                            .size(16),
                     ]
                     .spacing(11)
                     .align_y(Alignment::Center),
@@ -401,7 +461,7 @@ impl App {
                     ),
                     column![
                         text(&bill.name).font(ui::SEMIBOLD),
-                        text(date.format("%b %e").to_string())
+                        text(date.format("%b %-d").to_string())
                             .size(14)
                             .color(p.muted)
                     ]
@@ -413,8 +473,8 @@ impl App {
             );
         }
         ui::panel(
-            "Coming up",
-            Some(ui::link("Bills", Message::Go(Page::Plan))),
+            "Upcoming bills and income",
+            Some(ui::link("Open plan", Message::Go(Page::Plan))),
             rows,
         )
     }
@@ -447,7 +507,13 @@ impl App {
             rows = rows.push(
                 row![
                     text(label).font(ui::SEMIBOLD).width(Length::Fill),
-                    text(format!("{} left", self.money(budget.amount - spent))).color(p.muted),
+                    text(if spent > budget.amount {
+                        format!("{} over", self.money(spent - budget.amount))
+                    } else {
+                        format!("{} left", self.money(budget.amount - spent))
+                    })
+                    .font(ui::SEMIBOLD)
+                    .color(p.muted),
                 ]
                 .spacing(8),
             );
@@ -472,20 +538,8 @@ impl App {
             list = list.push(
                 row![
                     Space::with_width(34),
-                    text("ENTRY")
-                        .size(12)
-                        .color(p.muted)
-                        .width(Length::FillPortion(39)),
-                    text("CATEGORY")
-                        .size(12)
-                        .color(p.muted)
-                        .width(Length::FillPortion(22)),
-                    text("ACCOUNT")
-                        .size(12)
-                        .color(p.muted)
-                        .width(Length::FillPortion(22)),
-                    container(text("AMOUNT").size(12).color(p.muted))
-                        .align_right(Length::FillPortion(17)),
+                    text("ENTRY").size(12).color(p.muted).width(Length::Fill),
+                    container(text("AMOUNT").size(12).color(p.muted)).align_right(164),
                 ]
                 .spacing(11)
                 .padding([4, 0]),
@@ -503,27 +557,32 @@ impl App {
                     (c.icon.as_str(), c.name.as_str())
                 }),
             };
+            let account_name = label_for(ledger, &entry.account);
+            let meta = format!(
+                "{} · {} · {}",
+                entry.date.format("%b %-d"),
+                ui::truncate(category_name, 22),
+                ui::truncate(&account_name, 22),
+            );
             list = list.push(ui::divider(p.border)).push(
                 button(
                     row![
                         ui::badge(glyph, p),
                         column![
-                            text(&entry.name).size(16).font(ui::SEMIBOLD),
-                            text(entry.date.format("%b %e").to_string())
-                                .size(14)
-                                .color(p.muted)
+                            text(ui::truncate(&entry.name, 42))
+                                .size(16)
+                                .font(ui::SEMIBOLD),
+                            text(meta).size(14).color(p.muted)
                         ]
-                        .width(Length::FillPortion(39)),
-                        text(category_name)
-                            .size(14)
-                            .color(p.muted)
-                            .width(Length::FillPortion(22)),
-                        text(label_for(ledger, &entry.account))
-                            .size(14)
-                            .color(p.muted)
-                            .width(Length::FillPortion(22)),
-                        container(text(self.money(activity_amount(entry))).size(16))
-                            .align_right(Length::FillPortion(17)),
+                        .spacing(2)
+                        .width(Length::Fill),
+                        container(
+                            text(self.money(activity_amount(entry)))
+                                .size(16)
+                                .font(ui::SEMIBOLD)
+                                .wrapping(text::Wrapping::None),
+                        )
+                        .align_right(164),
                     ]
                     .spacing(11)
                     .align_y(Alignment::Center),
@@ -547,60 +606,167 @@ impl App {
     }
 }
 
-fn donut_art(cells: &[mizan_core::Cell], colors: &[Color], hidden: bool) -> String {
-    use std::fmt::Write;
-
-    let radius = 49.5;
-    let circumference = std::f64::consts::TAU * radius;
-    let mut out = String::from(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 112 112"><g fill="none" stroke-width="13">"#,
-    );
-    let mut offset = 0.;
-    let total = cells.iter().map(|cell| cell.amount.max(0)).sum::<i64>();
-    if hidden || total == 0 {
-        out.push_str(r##"<circle cx="56" cy="56" r="49.5" stroke="#cbd5c9"/>"##);
-    } else {
-        for (i, cell) in cells.iter().enumerate().filter(|(_, cell)| cell.amount > 0) {
-            let length = cell.amount as f64 / total as f64 * circumference;
-            let [r, g, b, _] = colors[i % colors.len()].into_rgba8();
-            let _ = write!(
-                out,
-                r##"<circle cx="56" cy="56" r="{radius}" stroke="#{r:02x}{g:02x}{b:02x}" stroke-dasharray="{length} {circumference}" stroke-dashoffset="{}" transform="rotate(-90 56 56)"/>"##,
-                -offset
-            );
-            offset += length;
-        }
-    }
-    out.push_str("</g></svg>");
-    out
+struct DonutArt {
+    slices: Vec<(f32, Color)>,
+    empty_color: Color,
 }
 
-fn cash_trend(values: &[i64]) -> String {
-    let min = values.iter().copied().min().unwrap_or(0);
-    let delta = values.iter().copied().max().unwrap_or(0) - min;
-    let points: Vec<_> = values
-        .iter()
-        .enumerate()
-        .map(|(i, amount)| {
-            let ratio = if delta == 0 {
-                0.45
-            } else {
-                (amount - min) as f32 / delta as f32
-            };
-            format!(
-                "{:.2},{:.2}",
-                i as f32 * 340. / (values.len() - 1).max(1) as f32,
-                83. - 68. * ratio
-            )
-        })
-        .collect();
-    let points = points.join(" ");
-    format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" width="340" height="100" viewBox="0 0 340 100" preserveAspectRatio="none">
-        <defs><linearGradient id="fill" x2="0" y2="1"><stop stop-color="#7d96ff" stop-opacity=".22"/><stop offset="1" stop-color="#7d96ff" stop-opacity="0"/></linearGradient></defs>
-        <path d="M0 24h340M0 53h340M0 83h340" fill="none" stroke="#9fb0d2" opacity=".16"/>
-        <polygon points="0,100 {points} 340,100" fill="url(#fill)"/>
-        <polyline points="{points}" fill="none" stroke="#3c65f0" stroke-width="1.8" stroke-linejoin="round"/>
-    </svg>"##
-    )
+impl Widget<Message, Theme, iced::Renderer> for DonutArt {
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Fixed(96.), Length::Fixed(96.))
+    }
+
+    fn layout(
+        &self,
+        _: &mut Tree,
+        _: &iced::Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        layout::Node::new(limits.resolve(
+            Length::Fixed(96.),
+            Length::Fixed(96.),
+            Size::new(96., 96.),
+        ))
+    }
+
+    fn draw(
+        &self,
+        _: &Tree,
+        renderer: &mut iced::Renderer,
+        _: &Theme,
+        _: &renderer::Style,
+        layout: Layout<'_>,
+        _: mouse::Cursor,
+        _: &Rectangle,
+    ) {
+        let bounds = layout.bounds();
+        let side = bounds.width.min(bounds.height);
+        if side <= 0. || !side.is_normal() {
+            return;
+        }
+        let scale = side / 112.0;
+        let center = bounds.center();
+        let radius = 49.5 * scale;
+        let stroke_width = 13.0 * scale;
+        if self.slices.is_empty() {
+            ui::quad_ring(renderer, center, radius, stroke_width, self.empty_color);
+        } else {
+            let mut angle = -FRAC_PI_2;
+            for &(fraction, color) in &self.slices {
+                let sweep = fraction * TAU;
+                if sweep <= 1e-5 {
+                    continue;
+                }
+                ui::quad_arc(renderer, center, radius, angle, angle + sweep, stroke_width, color);
+                angle += sweep;
+            }
+        }
+    }
+}
+
+struct CashTrend {
+    values: Vec<i64>,
+}
+
+impl Widget<Message, Theme, iced::Renderer> for CashTrend {
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Fill, Length::Fixed(100.))
+    }
+
+    fn layout(
+        &self,
+        _: &mut Tree,
+        _: &iced::Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        layout::Node::new(limits.resolve(
+            Length::Fill,
+            Length::Fixed(100.),
+            Size::new(limits.max().width.min(340.), 100.),
+        ))
+    }
+
+    fn draw(
+        &self,
+        _: &Tree,
+        renderer: &mut iced::Renderer,
+        _: &Theme,
+        _: &renderer::Style,
+        layout: Layout<'_>,
+        _: mouse::Cursor,
+        _: &Rectangle,
+    ) {
+        let bounds = layout.bounds();
+        let w = bounds.width;
+        let h = bounds.height;
+        if w <= 0. || h <= 0. || !w.is_normal() || !h.is_normal() || self.values.is_empty() {
+            return;
+        }
+        let grid_color = Color {
+            a: 0.16,
+            ..color!(0x9fb0d2)
+        };
+        for ratio in [0.24_f32, 0.53, 0.83] {
+            let y = bounds.y + h * ratio;
+            ui::quad_rect(
+                renderer,
+                Rectangle::new(Point::new(bounds.x, y), Size::new(w, 1.0)),
+                grid_color,
+                Border::default(),
+            );
+        }
+        let min = self.values.iter().copied().min().unwrap_or(0);
+        let delta = self.values.iter().copied().max().unwrap_or(0) - min;
+        let count = (self.values.len().saturating_sub(1)).max(1) as f32;
+        let points: Vec<Point> = self
+            .values
+            .iter()
+            .enumerate()
+            .map(|(i, amount)| {
+                let ratio = if delta == 0 {
+                    0.45
+                } else {
+                    (amount - min) as f32 / delta as f32
+                };
+                Point::new(
+                    bounds.x + i as f32 * w / count,
+                    bounds.y + h * (0.83 - 0.68 * ratio),
+                )
+            })
+            .collect();
+        if points.len() >= 2 {
+            let step = 2.0_f32;
+            let strips = (w / step).ceil().max(1.0) as usize;
+            let base_y = bounds.y + h;
+            let fill_rgb = color!(0x7d96ff);
+            for i in 0..strips {
+                let x0 = bounds.x + i as f32 * step;
+                let strip_w = (bounds.x + w - x0).min(step);
+                if strip_w <= 0.0 {
+                    continue;
+                }
+                let xc = x0 + strip_w * 0.5;
+                let t = ((xc - bounds.x) / w).clamp(0.0, 1.0) * count;
+                let idx = (t.floor() as usize).min(points.len() - 2);
+                let frac = t - idx as f32;
+                let y = points[idx].y + (points[idx + 1].y - points[idx].y) * frac;
+                let strip_h = base_y - y;
+                if strip_h > 0.5 {
+                    let top_alpha = 0.22 * (strip_h / h).clamp(0.0, 1.0);
+                    let gradient = Linear::new(Radians(PI))
+                        .add_stop(0.0, Color { a: top_alpha, ..fill_rgb })
+                        .add_stop(1.0, Color { a: 0.0, ..fill_rgb });
+                    ui::quad_rect(
+                        renderer,
+                        Rectangle::new(Point::new(x0, y), Size::new(strip_w, strip_h)),
+                        Background::Gradient(Gradient::Linear(gradient)),
+                        Border::default(),
+                    );
+                }
+            }
+            for pair in points.windows(2) {
+                ui::quad_segment(renderer, pair[0], pair[1], 1.8, color!(0x3c65f0));
+            }
+        }
+    }
 }

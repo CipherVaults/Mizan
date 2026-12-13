@@ -1,12 +1,19 @@
 # Mizan
 
-[Download Mizan for Windows](https://github.com/CipherVaults/Mizan/releases/latest) · [Version 1.3.0 release notes](https://github.com/CipherVaults/Mizan/releases/tag/v1.3.0)
+[Download Mizan for Windows](https://github.com/CipherVaults/Mizan/releases/latest) · [Version 1.4.0 release notes](https://github.com/CipherVaults/Mizan/releases/tag/v1.4.0)
 
 Mizan is a local-first personal finance app for 64-bit Windows. Track accounts and spending, review budgets, build reports, and plan ahead from your own ledger.
 
 ![Mizan Home on Windows showing sample income, spending, cash flow, recent activity, and account balances](docs/screenshots/windows-home.png)
 
 Screenshots use Mizan’s built-in sample ledger.
+
+## What’s new in 1.4.0
+
+- Refined desktop layouts across **Home**, **Activity**, **Accounts**, **Plan**, **Reports**, **Planning workspace**, and **Settings**, with Source Sans 3 typography and the blue-and-white scales icon across the Windows app and installer.
+- Crisp in-app icons and charts at 100%, 125%, and 150% Windows display scaling, plus comfortable default and minimum window sizing for scaled displays.
+- Full keyboard navigation (**Tab** / **Shift+Tab**, **Enter** / **Ctrl+Enter**, **Escape**), modal focus isolation, sticky dialog headers and action bars, and clear inline validation.
+- Direct **Spending** chart drill-through, cleaner refund, transfer, and split entry details, visible **Entry type** filtering and USD subtitles in **Activity**, accurate **Debt by account** reporting, and cleaner handling of long labels and large amounts.
 
 ## What’s new in 1.3.0
 
@@ -41,11 +48,11 @@ New ledgers use **EGP**. Choose **EGP** or **USD** per entry. A foreign-currency
 
 ## Report Builder
 
-Open **Reports → Report Builder** to choose a chart, measure, row dimension, and column dimension. Use slicers to filter by date, account, category, project, entry type, or original currency. **Spending** switches between donut, bars, and table while keeping your active filters. The chart legend and tables show amounts alongside their category names.
+Open **Reports → New report** to choose a chart, measure, row grouping, and column grouping. In a saved report, choose **Add tile**. Use slicers to filter by date, account, category, project, entry type, or original currency. **Spending** switches between donut, bars, and table while keeping your active filters. The chart legend and tables show amounts alongside their category names.
 
-![Spending report with slicers and a table of category totals in EGP](docs/screenshots/windows-spending.png)
+![Spending report with slicers, a category donut chart, and amounts in EGP](docs/screenshots/windows-spending.png)
 
-**Budget vs Actual** groups planned spending, actual spending, and the difference by category and month.
+**Budget vs. actual** groups planned spending, actual spending, and the difference by category and month.
 
 ![Budget vs Actual report with budget and spending amounts arranged by category and month](docs/screenshots/windows-budget-vs-actual.png)
 
@@ -58,7 +65,7 @@ Open **Reports → Report Builder** to choose a chart, measure, row dimension, a
 
 - Select **Settings → Statement import → Import CSV or Excel statement** to open a UTF-8 CSV file or an Excel `.xlsx` worksheet. Map the date, description, and signed amount columns, then review duplicate and transfer matches. Save a profile to reuse the mapping when another statement has the same headers.
 - **Planning workspace** compares saved scenarios with a 90-day baseline forecast, including each scenario’s lowest balance, date, and ending balance.
-- **Savings goal seek** calculates the equal monthly contribution needed for a target based on what you have saved and the time you have left. The calculation assumes no interest.
+- **Savings goal calculator** shows the equal monthly contribution needed for a target based on what you have saved and the time you have left. The calculation assumes no interest.
 - Record assets and debt payments, reconcile statements, or save a month-close snapshot to export as PDF or Excel.
 
 ![Planning workspace with the 90-day cash forecast and scenario comparison](docs/screenshots/windows-planning.png)

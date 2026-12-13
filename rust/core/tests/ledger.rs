@@ -479,3 +479,42 @@ fn closed_statement_blocks_edits_and_month_exports_are_readable() {
     assert!(pdf.starts_with(b"%PDF-"));
     assert!(pdf.ends_with(b"%%EOF\n"));
 }
+
+#[test]
+fn debt_report_excludes_non_debt_accounts_and_their_transactions() {
+    let mut l = ledger();
+    l.transactions
+        .push(entry("groceries", "expense", 4_500, "cash", "2026-11-12"));
+    l.transactions
+        .push(entry("card-buy", "expense", 12_000, "card", "2026-11-13"));
+    let mut payment = entry("card-pay", "transfer", 2_000, "cash", "2026-11-14");
+    payment.to = Some("card".into());
+    l.transactions.push(payment);
+
+    let by_account = report(
+        &l,
+        &Filter::default(),
+        "debt",
+        "account",
+        "",
+        date("2026-11-30"),
+    )
+    .unwrap();
+    assert_eq!(by_account.len(), 1);
+    assert_eq!(by_account[0].row, "card");
+    assert_eq!(by_account[0].amount, 10_000);
+    assert_eq!(by_account[0].ids, vec!["card-buy", "card-pay"]);
+
+    let total = report(
+        &l,
+        &Filter::default(),
+        "debt",
+        "none",
+        "",
+        date("2026-11-30"),
+    )
+    .unwrap();
+    assert_eq!(total.len(), 1);
+    assert_eq!(total[0].amount, 10_000);
+    assert_eq!(total[0].ids, vec!["card-buy", "card-pay"]);
+}
